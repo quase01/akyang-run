@@ -1,0 +1,2405 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no">
+<title>악양둑방길 달리기</title>
+<style>
+  html, body {
+    margin: 0;
+    height: 100%;
+    background: #1d2b38;
+    overflow: hidden;
+  }
+  body {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  canvas {
+    display: block;
+    touch-action: none;
+  }
+  /* 태블릿·휴대폰을 세로로 들었을 때 보이는 안내 */
+  #rotate {
+    display: none;
+    position: fixed;
+    inset: 0;
+    z-index: 10;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 28px;
+    background: #1d2b38;
+    color: #fff;
+    font: bold 28px "Malgun Gothic", "Apple SD Gothic Neo", sans-serif;
+    text-align: center;
+  }
+  #rotate .device {
+    width: 70px;
+    height: 110px;
+    border: 6px solid #fff;
+    border-radius: 14px;
+    animation: turn 1.8s ease-in-out infinite;
+  }
+  @keyframes turn {
+    0%, 20%   { transform: rotate(0deg); }
+    60%, 100% { transform: rotate(-90deg); }
+  }
+  @media (orientation: portrait) and (pointer: coarse) {
+    #rotate { display: flex; }
+  }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="rotate">
+  <div class="device"></div>
+  <div>가로로 돌려 주세요</div>
+</div>
+
+<script>
+'use strict';
+
+// ================= OX 퀴즈 문제 (선생님이 고치는 곳) =================
+// season: '봄', '여름', '가을' 중 하나
+// question: 문제   answer: 'O' 또는 'X'   explain: 답을 고른 뒤 보여 줄 해설
+// 구간마다 그 계절 문제 가운데 2개를 무작위로 골라 내요.
+const QUIZ = [
+  { season: '봄', question: '악양둑방은 우리나라에서 가장 긴 둑방이에요.', answer: 'O', explain: '악양둑방은 전국에서 가장 긴 둑방이에요.' },
+  { season: '봄', question: '악양둑방에는 5월에 빨간 꽃양귀비가 피어요.', answer: 'O', explain: '5월 꽃양귀비, 9월 코스모스가 둑방을 물들여요.' },
+  { season: '봄', question: '함안은 북쪽이 높고 남쪽이 낮은 땅이에요.', answer: 'X', explain: '함안은 남쪽이 높고 북쪽이 낮아요. 그래서 물이 북쪽 강으로 흘러요.' },
+  { season: '봄', question: '악양둑방 옆을 흐르는 강은 낙동강이에요.', answer: 'X', explain: '악양둑방 옆을 흐르는 강은 남강이에요.' },
+  { season: '여름', question: '옛날 법수·대산은 "메기가 침만 뱉어도 물에 잠긴다"고 할 만큼 물난리가 잦았어요.', answer: 'O', explain: '강물이 자주 넘쳐 이런 말이 생겼어요.' },
+  { season: '여름', question: '둑을 쌓은 뒤 생긴 들판에서 아라리수박이 자라요.', answer: 'O', explain: '기름진 들판에서 아라리수박, 백자메론, 파프리카가 자라요.' },
+  { season: '여름', question: '둑은 강물을 마을로 더 빨리 흘려보내려고 쌓아요.', answer: 'X', explain: '둑은 강물이 넘쳐 마을과 논밭으로 들어오는 것을 막아요.' },
+  { season: '여름', question: '우리나라에서 가장 오래된 제방 유적은 조선 시대에 쌓은 거예요.', answer: 'X', explain: '함안 연꽃테마파크를 만들다 발견한 아라가야 시대 제방(555m)이 가장 오래되었어요.' },
+  { season: '가을', question: '함안에 쌓은 둑을 모두 이으면 30km 정도예요.', answer: 'X', explain: '함안의 둑을 모두 이으면 300km가 넘어요.' },
+  { season: '가을', question: '악양생태공원의 핑크뮬리는 봄에 활짝 펴요.', answer: 'X', explain: '핑크뮬리는 10월에 분홍빛 물결을 이뤄요.' },
+  { season: '가을', question: '악양루는 남강이 내려다보이는 옛 정자예요.', answer: 'O', explain: '악양루는 조선 철종 때(1857년) 세운 정자예요.' },
+  { season: '가을', question: '둑방정신의 세 가지 가치는 인내, 탐구, 협동이에요.', answer: 'O', explain: '어려운 자연환경을 인내·탐구·협동으로 이겨 낸 정신이에요.' },
+];
+
+// ================= 기본 설정 =================
+const W = 960;                 // 게임 화면 기준 너비
+const H = 540;                 // 게임 화면 기준 높이
+const GROUND_Y = 415;          // 둑 위 길에서 발이 닿는 높이
+const PLAYER_X = W / 4;        // 둑방이 위치 (화면 왼쪽 1/4)
+const BASE_SPEED = 320;        // '보통' 달리기 속도 (1초에 움직이는 픽셀)
+
+const DIFFICULTY = {
+  // speedRate: 달리기 빠르기 (쉬움은 보통보다 30% 느리게)
+  // gapRate: 장애물·아이템 사이 간격 (쉬움은 40% 더 넓게)
+  easy:   { label: '쉬움', speedRate: 0.7, gapRate: 1.4 },
+  normal: { label: '보통', speedRate: 1.0, gapRate: 1.0 },
+};
+
+const GRAVITY = 2400;          // 떨어지는 힘
+const JUMP_POWER = 860;        // 첫 번째 점프 힘
+const DOUBLE_JUMP_POWER = 760; // 2단 점프 힘
+
+const MAX_HEARTS = 3;          // 하트 최대 개수
+const HURT_TIME = 1.5;         // 부딪힌 뒤 깜빡이며 다치지 않는 시간(초)
+const FLOWER_SCORE = 10;       // 꽃 하나 점수
+const MAX_SANDBAGS = 3;        // 흙자루 최대 개수
+const HOLE_SCORE = 50;         // 둑 구멍 하나 메운 점수
+const SECTION_TIME = 90;       // 구간(계절) 하나의 시간(초)
+const SPAWN_GAP_MIN = 380;     // 장애물·아이템 사이 최소 거리 (보통 기준)
+const SPAWN_GAP_MAX = 760;     // 장애물·아이템 사이 최대 거리 (보통 기준)
+
+// 메기 '메롱이'
+const FISH_WARN = 1.0;         // 튀어나오기 전 '!' 표시 시간(초)
+const FISH_JUMP = 0.9;         // 물 밖에 있는 시간(초)
+const FISH_SPIT_AT = 0.35;     // 튀어 오른 뒤 물을 뱉는 때(초)
+const BLOB_TIME = 1.1;         // 물방울이 둑방이 자리까지 날아가는 시간(초)
+const BLOB_GRAVITY = 900;      // 물방울이 떨어지는 힘
+
+// OX 퀴즈 관문
+const GATE_TIMES = [30, 60];   // 구간이 시작되고 관문이 나오는 때(초)
+const QUIZ_SCORE = 50;         // 맞히면 받는 점수
+const QUIZ_SLOW_TIME = 4;      // 문제가 나오면 속도를 절반으로 줄이는 시간(초)
+const QUIZ_RESULT_TIME = 2;    // 정답·해설을 보여 주는 시간(초)
+const PLAT_W = 320;            // O 발판 길이
+const PLAT_TOP = GROUND_Y - 125;  // O 발판 윗면 높이
+const PLAT_THICK = 16;         // O 발판 두께
+const DOOR_OFFSET = 230;       // 발판이 시작되는 곳에서 문까지 거리
+
+// 경비행기 하늘길 (보너스 구간)
+const FLIGHT_SPEED = 300;      // 앞으로 나아가는 빠르기 (보통 기준)
+const PLANE_X = W / 4;         // 경비행기 위치
+const PLANE_LIFT = 900;        // 누르고 있을 때 올라가는 힘
+const PLANE_SINK = 380;        // 떼면 내려가는 힘
+const PLANE_MAX_UP = 280;      // 가장 빠르게 올라가는 속도
+const PLANE_MAX_DOWN = 150;    // 가장 빠르게 내려가는 속도 (천천히)
+const PLANE_TOP = 110;         // 올라갈 수 있는 가장 높은 곳
+const PLANE_BOTTOM = 470;      // 내려갈 수 있는 가장 낮은 곳
+const CLOUD_SCORE = 20;        // 꽃잎 구름 하나 점수
+const BIRD_STUN_TIME = 1.5;    // 새 떼에 부딪힌 뒤 꽃잎 구름을 못 모으는 시간(초)
+
+// 배경 겹마다 흐르는 빠르기 (길 = 1 기준)
+const LAYER_SPEED = {
+  mountain: 0.12,  // 먼 산
+  river:    0.35,  // 남강
+  road:     1.0,   // 둑 위 길
+  field:    1.45,  // 둑 아래 들판 (가장 가까워서 가장 빠름)
+};
+
+// 꽃 이름 (엔딩 도감에 쓸 이름)
+const FLOWER_NAMES = {
+  poppy:     '꽃양귀비',
+  lotus:     '연꽃',
+  cosmos:    '코스모스',
+  pinkmuhly: '핑크뮬리',
+};
+
+// ================= 구간(계절) 설정 =================
+// card: 구간이 끝나면 보여 주는 지식 카드 글 (선생님이 고쳐도 돼요)
+const SEASONS = [
+  {
+    name: '봄',
+    card: '악양둑방은 우리나라에서 가장 긴 둑방이에요. 5월이면 꽃양귀비가 피어요.',
+    speedRate: 0.9,            // 연습 구간이라 조금 느리게
+    gapRate: 1.3,              // 간격도 넓게
+    obstacleChance: 0.5,       // 장애물이 나올 확률 (나머지는 아이템)
+    rockScale: 0.8,            // 돌멩이 크기
+    obstacles: { rock: 1 },    // 나오는 장애물과 비율
+    flowers: ['poppy'],        // 나오는 꽃 아이템
+    sandbags: false,           // 흙자루가 나오는지
+    look: {
+      skyTop: '#8fd0f0', skyBottom: '#eef7ee', sun: '#fff6d2',
+      mountainFar: '#a9c4cc', mountainNear: '#93bf80',
+      riverTop: 290, riverBottom: 355, riverA: '#6fb0cf', riverB: '#4a8fb3',
+      slopeBack: '#8cc860', slopeA: '#a2d46e', slopeB: '#7cb84c', tuft: '#5f9a3c',
+      field: '#86c454', accent: '#5f9e32',
+    },
+  },
+  {
+    name: '여름',
+    card: "옛날 법수·대산은 '메기가 침만 뱉어도 물에 잠긴다'고 했어요. 둑을 쌓은 뒤 기름진 들판이 되었어요.",
+    speedRate: 1.0,
+    gapRate: 1.0,
+    obstacleChance: 0.65,
+    rockScale: 1,
+    obstacles: { rock: 1, puddle: 1.2, catfish: 0.9, hole: 1.1 },
+    flowers: ['lotus'],
+    sandbags: true,
+    look: {
+      skyTop: '#6f7a84', skyBottom: '#b4bcc1', sun: null,
+      mountainFar: '#8b969b', mountainNear: '#667a6a',
+      riverTop: 262, riverBottom: 368, riverA: '#8a8c74', riverB: '#66705f',
+      slopeBack: '#5f9150', slopeA: '#6ea35c', slopeB: '#4f8a44', tuft: '#3f7434',
+      field: '#4f8a3f', accent: '#4f86ad',
+    },
+  },
+  {
+    name: '가을',
+    card: '함안에 쌓은 둑을 모두 이으면 300km가 넘어요.',
+    speedRate: 1.15,           // 조금 빠르게
+    gapRate: 1.0,
+    obstacleChance: 0.65,
+    rockScale: 1,
+    obstacles: { rock: 1.2, puddle: 0.8, hole: 1 },
+    flowers: ['cosmos', 'pinkmuhly'],
+    sandbags: true,
+    look: {
+      skyTop: '#f0935a', skyBottom: '#fde3b4', sun: '#ffd27a',
+      mountainFar: '#c99a86', mountainNear: '#b0703e',
+      riverTop: 290, riverBottom: 355, riverA: '#5c9cc0', riverB: '#3d7ea5',
+      slopeBack: '#b3a650', slopeA: '#c8b35e', slopeB: '#a58e42', tuft: '#8a7a34',
+      field: '#b49a4c', accent: '#e0773a',
+    },
+  },
+  {
+    name: '하늘길',
+    flight: true,              // 경비행기 보너스 구간
+    time: 40,                  // 구간 시간(초)
+    card: '함안군 마크는 가장 긴 둑방과 여항산을 본떠 만들었어요.',
+    speedRate: 1.0,
+    sandbags: false,
+    look: { accent: '#3a8fd0' },
+  },
+];
+
+const FONT = '"Malgun Gothic", "Apple SD Gothic Neo", sans-serif';
+
+// ================= 화면 크기 맞추기 =================
+const canvas = document.getElementById('game');
+const ctx = canvas.getContext('2d');
+const portrait = window.matchMedia('(orientation: portrait) and (pointer: coarse)');
+
+function resize() {
+  const scale = Math.min(window.innerWidth / W, window.innerHeight / H);
+  const cssW = Math.floor(W * scale);
+  const cssH = Math.floor(H * scale);
+  const dpr = Math.min(window.devicePixelRatio || 1, 2);
+  canvas.style.width = cssW + 'px';
+  canvas.style.height = cssH + 'px';
+  canvas.width = Math.round(cssW * dpr);
+  canvas.height = Math.round(cssH * dpr);
+  // 그림은 항상 960×540 좌표로 그리고, 실제 크기에 맞게 늘린다.
+  ctx.setTransform(canvas.width / W, 0, 0, canvas.height / H, 0, 0);
+}
+window.addEventListener('resize', resize);
+resize();
+
+// ================= 게임 상태 =================
+const game = {
+  scene: 'title',        // 'title' 시작, 'playing' 달리는 중, 'fallen' 하트 다 잃음, 'card' 지식 카드
+  difficulty: 'normal',
+  paused: false,
+  season: 0,             // 0 봄, 1 여름, 2 가을
+  sectionTime: 0,        // 지금 구간에서 달린 시간(초)
+  time: 0,               // 비·물안개 움직임용 시간
+  scroll: 0,             // 배경이 흐른 거리
+  distance: 0,           // 달린 거리 (장애물 나오는 때 계산용)
+  hearts: MAX_HEARTS,
+  score: 0,
+  sandbags: 0,           // 가진 흙자루 수
+  holesFilled: 0,        // 메운 둑 구멍 수 (기록)
+  flowerCounts: {},      // 꽃 종류별로 모은 수 (기록)
+  hurtTimer: 0,          // 0보다 크면 깜빡이는 중 (다치지 않음)
+  nextSpawnAt: 0,        // 다음 장애물·아이템이 나올 거리
+  sceneAt: 0,            // 지금 화면이 바뀐 시각
+  quizCorrect: new Set(),  // 맞힌 퀴즈 번호 (기록: 맞힌 문제 수 = quizCorrect.size)
+  sectionQuiz: [],       // 이번 구간에 나올 퀴즈 번호 2개
+  gateIndex: 0,          // 이번 구간에서 다음에 나올 관문 순서
+  quiz: null,            // 지금 풀고 있는 퀴즈
+  gate: null,            // 지금 다가오는 O·X 관문
+  slowTimer: 0,          // 0보다 크면 속도가 절반
+};
+
+let obstacles = [];      // 돌멩이·물웅덩이·둑 구멍
+let items = [];          // 꽃·수박·흙자루
+let fishes = [];         // 메기 메롱이
+let blobs = [];          // 메롱이가 뱉은 물방울
+let popups = [];         // '+10' 같은 떠오르는 글자
+let petals = [];         // 퀴즈를 맞히면 날리는 꽃가루
+let clouds = [];         // 하늘길: 꽃잎 구름
+let birds = [];          // 하늘길: 새 떼
+
+// 하늘길: 경비행기
+const plane = { y: 260, vy: 0, tilt: 0, propA: 0, stun: 0 };
+
+// 누르고 있는지 (손가락 여러 개도 따로 기억)
+const input = { pointers: new Set(), key: false };
+function isHolding() {
+  return input.pointers.size > 0 || input.key;
+}
+function releaseInput() {
+  input.pointers.clear();
+  input.key = false;
+}
+
+const player = {
+  y: GROUND_Y,           // 발 위치
+  vy: 0,                 // 위아래 속도
+  onGround: true,
+  jumpsLeft: 2,          // 남은 점프 횟수 (땅에서 2번: 점프 + 2단 점프)
+  runPhase: 0,           // 팔다리 흔들림 박자
+};
+
+const BUTTONS = {
+  easy:   { x: 300, y: 285, w: 160, h: 64, text: '쉬움' },
+  normal: { x: 500, y: 285, w: 160, h: 64, text: '보통' },
+  start:  { x: 380, y: 380, w: 200, h: 72, text: '시작' },
+  pause:  { x: 892, y: 14,  w: 54,  h: 54, text: '' },
+  resume: { x: 380, y: 300, w: 200, h: 72, text: '계속하기' },
+  revive: { x: 360, y: 318, w: 240, h: 72, text: '다시 달리기' },
+  next:   { x: 380, y: 384, w: 200, h: 72, text: '계속' },
+};
+
+function rand(min, max) {
+  return min + Math.random() * (max - min);
+}
+
+function clamp(v, min, max) {
+  return Math.max(min, Math.min(max, v));
+}
+
+// 지금 구간의 길이(초)
+function sectionLength() {
+  return season().time || SECTION_TIME;
+}
+
+function pick(list) {
+  return list[Math.floor(Math.random() * list.length)];
+}
+
+// { rock: 1, puddle: 2 } 처럼 비율이 적힌 것 중 하나 고르기
+function pickWeighted(table) {
+  const keys = Object.keys(table);
+  let total = 0;
+  for (const k of keys) total += table[k];
+  let r = Math.random() * total;
+  for (const k of keys) {
+    r -= table[k];
+    if (r <= 0) return k;
+  }
+  return keys[keys.length - 1];
+}
+
+function season() {
+  return SEASONS[game.season];
+}
+
+function runSpeed() {
+  return BASE_SPEED * DIFFICULTY[game.difficulty].speedRate * season().speedRate;
+}
+
+// 길 위의 물건을 모두 치우고 둑방이를 땅에 세운다
+function clearCourse() {
+  obstacles = [];
+  items = [];
+  fishes = [];
+  blobs = [];
+  popups = [];
+  petals = [];
+  clouds = [];
+  birds = [];
+  plane.y = 260;
+  plane.vy = 0;
+  plane.tilt = 0;
+  plane.stun = 0;
+  releaseInput();
+  game.quiz = null;
+  game.gate = null;
+  game.gateIndex = 0;
+  game.slowTimer = 0;
+  stopSpeech();
+  game.nextSpawnAt = game.distance + 500;
+  game.hurtTimer = 0;
+  player.y = GROUND_Y;
+  player.vy = 0;
+  player.onGround = true;
+  player.jumpsLeft = 2;
+}
+
+function setScene(scene) {
+  game.scene = scene;
+  game.paused = false;
+  game.sceneAt = performance.now();
+}
+
+function startGame() {
+  game.season = 0;
+  game.sectionTime = 0;
+  game.distance = 0;
+  game.hearts = MAX_HEARTS;
+  game.score = 0;
+  game.sandbags = 0;
+  game.holesFilled = 0;
+  game.flowerCounts = {};
+  for (const k in FLOWER_NAMES) game.flowerCounts[k] = 0;
+  game.quizCorrect = new Set();
+  pickSectionQuiz();
+  setScene('playing');
+  clearCourse();
+}
+
+// 하트를 다 잃었을 때: 점수는 그대로, 지금 구간의 처음부터 다시
+function revive() {
+  game.sectionTime = 0;
+  game.hearts = MAX_HEARTS;
+  setScene('playing');
+  clearCourse();
+}
+
+// 구간이 끝나면 멈추고 지식 카드를 보여 준다
+function endSection() {
+  setScene('card');
+}
+
+// 지식 카드의 [계속]: 다음 구간으로 (가을 다음은 처음 화면)
+function nextSection() {
+  if (game.season < SEASONS.length - 1) {
+    game.season += 1;
+    game.sectionTime = 0;
+    pickSectionQuiz();
+    setScene('playing');
+  } else {
+    game.season = 0;
+    setScene('title');
+  }
+  clearCourse();
+}
+
+function canProceed() {
+  return performance.now() - game.sceneAt > 600;  // 연타로 바로 넘어가지 않게
+}
+
+function togglePause() {
+  if (game.scene === 'playing') game.paused = !game.paused;
+}
+
+function jump() {
+  if (player.onGround) {
+    player.vy = -JUMP_POWER;
+    player.onGround = false;
+    player.jumpsLeft = 1;
+  } else if (player.jumpsLeft > 0) {
+    player.vy = -DOUBLE_JUMP_POWER;
+    player.jumpsLeft = 0;
+  }
+}
+
+// ================= 입력 =================
+function toGamePoint(e) {
+  const r = canvas.getBoundingClientRect();
+  return {
+    x: (e.clientX - r.left) / r.width * W,
+    y: (e.clientY - r.top) / r.height * H,
+  };
+}
+
+function inside(p, b) {
+  return p.x >= b.x && p.x <= b.x + b.w && p.y >= b.y && p.y <= b.y + b.h;
+}
+
+window.addEventListener('pointerdown', (e) => {
+  e.preventDefault();
+  if (portrait.matches) return;
+  const p = toGamePoint(e);
+  if (game.scene === 'title') {
+    if (inside(p, BUTTONS.easy)) game.difficulty = 'easy';
+    else if (inside(p, BUTTONS.normal)) game.difficulty = 'normal';
+    else if (inside(p, BUTTONS.start)) startGame();
+  } else if (game.scene === 'fallen') {
+    if (inside(p, BUTTONS.revive) && canProceed()) revive();
+  } else if (game.scene === 'card') {
+    if (inside(p, BUTTONS.next) && canProceed()) nextSection();
+  } else if (game.paused) {
+    if (inside(p, BUTTONS.resume) || inside(p, BUTTONS.pause)) togglePause();
+  } else if (inside(p, BUTTONS.pause)) {
+    togglePause();
+  } else if (season().flight) {
+    input.pointers.add(e.pointerId);   // 하늘길: 누르고 있는 동안 올라간다
+  } else {
+    jump();
+  }
+}, { passive: false });
+
+window.addEventListener('pointerup', (e) => input.pointers.delete(e.pointerId));
+window.addEventListener('pointercancel', (e) => input.pointers.delete(e.pointerId));
+window.addEventListener('blur', releaseInput);
+
+window.addEventListener('keydown', (e) => {
+  const isJumpKey = e.code === 'Space' || e.code === 'ArrowUp';
+  const isOkKey = e.code === 'Space' || e.code === 'Enter';
+  if (isJumpKey || e.code === 'Enter') e.preventDefault();
+  if (e.repeat || portrait.matches) return;
+  if (game.scene === 'title') {
+    if (isOkKey) startGame();
+  } else if (game.scene === 'fallen') {
+    if (isOkKey && canProceed()) revive();
+  } else if (game.scene === 'card') {
+    if (isOkKey && canProceed()) nextSection();
+  } else if (e.code === 'KeyP') {
+    togglePause();
+  } else if (isJumpKey && !game.paused) {
+    if (season().flight) input.key = true;
+    else jump();
+  }
+});
+
+window.addEventListener('keyup', (e) => {
+  if (e.code === 'Space' || e.code === 'ArrowUp') input.key = false;
+});
+
+// ================= 움직임 계산 =================
+function update(dt) {
+  if (game.scene === 'title') {
+    moveWorld(dt, BASE_SPEED * 0.35);  // 시작 화면에서는 천천히 흐른다
+    return;
+  }
+  if (game.scene !== 'playing' || game.paused) return;
+  if (season().flight) {
+    updateFlight(dt);
+    return;
+  }
+
+  if (game.slowTimer > 0) game.slowTimer -= dt;
+  const speed = runSpeed() * (game.slowTimer > 0 ? 0.5 : 1);  // 문제를 읽는 동안은 절반 속도
+  moveWorld(dt, speed);
+  game.distance += speed * dt;
+  game.sectionTime += dt;
+
+  // 퀴즈 관문 시간이 되면 문제를 낸다
+  if (!game.quiz && game.gateIndex < game.sectionQuiz.length &&
+      game.sectionTime >= GATE_TIMES[game.gateIndex]) {
+    startQuiz();
+  }
+
+  // 돌멩이·아이템·관문은 둑 위 길과 같은 빠르기로 다가온다
+  const dx = speed * dt;
+  for (const o of obstacles) o.x -= dx;
+  for (const it of items) { it.x -= dx; it.t += dt; }
+  if (game.gate) game.gate.x -= dx;
+  updateJump(dt);
+  updateFishes(dt, speed);
+  updateBlobs(dt);
+  updateQuiz(dt);
+
+  // 구간이 끝나기 3초 전, 퀴즈 관문 앞뒤에는 새 장애물이 나오지 않는다
+  const nearEnd = game.sectionTime > sectionLength() - 3;
+  if (!nearEnd && !quizBlocksSpawn() && game.distance >= game.nextSpawnAt) spawnNext();
+
+  if (game.hurtTimer > 0) game.hurtTimer -= dt;
+  fillHoles();
+  checkHits();
+
+  obstacles = obstacles.filter((o) => o.x + o.w > -20);
+  items = items.filter((it) => it.x > -40 && !it.taken);
+  blobs = blobs.filter((b) => !b.gone && b.y < GROUND_Y + 10 && b.x > -30);
+
+  for (const p of popups) { p.y -= 45 * dt; p.life -= dt; }
+  popups = popups.filter((p) => p.life > 0);
+  updatePetals(dt);
+
+  if (game.scene === 'playing' && game.sectionTime >= sectionLength()) endSection();
+}
+
+// ================= 경비행기 하늘길 =================
+function updateFlight(dt) {
+  const speed = FLIGHT_SPEED * DIFFICULTY[game.difficulty].speedRate;
+  game.time += dt;
+  game.scroll += speed * dt;
+  game.distance += speed * dt;
+  game.sectionTime += dt;
+
+  // 누르고 있으면 올라가고, 떼면 천천히 내려간다
+  const p = plane;
+  p.vy += (isHolding() ? -PLANE_LIFT : PLANE_SINK) * dt;
+  p.vy = clamp(p.vy, -PLANE_MAX_UP, PLANE_MAX_DOWN);
+  p.y += p.vy * dt;
+  if (p.y < PLANE_TOP) { p.y = PLANE_TOP; if (p.vy < 0) p.vy = 0; }
+  if (p.y > PLANE_BOTTOM) { p.y = PLANE_BOTTOM; if (p.vy > 0) p.vy = 0; }
+  p.tilt += (clamp(p.vy / 900, -0.3, 0.3) - p.tilt) * Math.min(1, dt * 8);
+  p.propA += dt * 40;
+  if (p.stun > 0) p.stun -= dt;
+
+  const nearEnd = game.sectionTime > sectionLength() - 3;
+  if (!nearEnd && game.distance >= game.nextSpawnAt) spawnFlight();
+
+  for (const c of clouds) { c.x -= speed * dt; c.t += dt; }
+  for (const b of birds) {
+    b.x -= (speed + b.extra) * dt;   // 새 떼는 마주 날아와서 더 빠르다
+    b.t += dt;
+    b.y += Math.sin(b.t * 2) * 12 * dt;
+  }
+  checkFlightHits();
+  clouds = clouds.filter((c) => c.x > -60 && !c.taken);
+  birds = birds.filter((b) => b.x > -100);
+
+  for (const pp of popups) { pp.y -= 45 * dt; pp.life -= dt; }
+  popups = popups.filter((pp) => pp.life > 0);
+  updatePetals(dt);
+
+  if (game.sectionTime >= sectionLength()) endSection();
+}
+
+function spawnFlight() {
+  const x = W + 60;
+  if (Math.random() < 0.62) {
+    const y = rand(PLANE_TOP + 10, PLANE_BOTTOM - 10);
+    if (Math.random() < 0.3) {
+      // 꽃잎 구름 세 개가 물결 모양으로 줄지어
+      for (let k = 0; k < 3; k++) {
+        clouds.push({ x: x + k * 80, y: clamp(y + Math.sin(k * 1.4) * 40, PLANE_TOP, PLANE_BOTTOM), t: rand(0, 6), taken: false });
+      }
+    } else {
+      clouds.push({ x, y, t: rand(0, 6), taken: false });
+    }
+  } else {
+    birds.push({
+      x, y: rand(PLANE_TOP + 20, PLANE_BOTTOM - 30),
+      n: 3 + Math.floor(Math.random() * 3),   // 3~5마리
+      extra: rand(60, 140), t: rand(0, 6), hit: false,
+    });
+  }
+  game.nextSpawnAt = game.distance + rand(220, 420) * DIFFICULTY[game.difficulty].gapRate;
+}
+
+// 새 떼는 V자 모양
+function flockOffset(i) {
+  const k = Math.ceil(i / 2);
+  return { x: k * 22, y: i === 0 ? 0 : (i % 2 ? -1 : 1) * k * 15 };
+}
+
+function flockBox(b) {
+  const k = Math.ceil((b.n - 1) / 2);
+  return { x1: b.x - 14, x2: b.x + k * 22 + 14, y1: b.y - k * 15 - 10, y2: b.y + k * 15 + 8 };
+}
+
+function planeBox() {
+  return { x1: PLANE_X - 44, x2: PLANE_X + 50, y1: plane.y - 20, y2: plane.y + 20 };
+}
+
+function checkFlightHits() {
+  const pb = planeBox();
+  // 새 떼: 하트는 줄지 않고, 잠깐 꽃잎 구름을 못 모은다
+  for (const b of birds) {
+    if (b.hit || !overlap(pb, flockBox(b))) continue;
+    b.hit = true;
+    plane.stun = BIRD_STUN_TIME;
+    addPopup(PLANE_X + 20, plane.y - 40, '앗, 새 떼!', '#555555');
+  }
+  for (const c of clouds) {
+    if (c.taken || plane.stun > 0) continue;
+    if (!overlap(pb, { x1: c.x - 26, x2: c.x + 26, y1: c.y - 22, y2: c.y + 22 })) continue;
+    c.taken = true;
+    game.score += CLOUD_SCORE;
+    addPopup(c.x, c.y - 10, '+' + CLOUD_SCORE, '#e0569a');
+    burstPetals(c.x, c.y, 10);
+  }
+}
+
+function moveWorld(dt, speed) {
+  game.time += dt;
+  game.scroll += speed * dt;
+  player.runPhase += dt * speed / 28;
+}
+
+function updateJump(dt) {
+  const plat = platformUnderPlayer();
+  if (player.onGround) {
+    if (player.y < GROUND_Y && !plat) {
+      // 발판 끝에서 떨어진다 (한 번은 점프할 수 있게)
+      player.onGround = false;
+      player.jumpsLeft = 1;
+    } else {
+      return;
+    }
+  }
+  const prevY = player.y;
+  player.vy += GRAVITY * dt;
+  player.y += player.vy * dt;
+  if (plat && player.vy > 0 && prevY <= plat.top && player.y >= plat.top) {
+    player.y = plat.top;   // 발판 위에 내려앉는다
+    land();
+  } else if (player.y >= GROUND_Y) {
+    player.y = GROUND_Y;
+    land();
+  }
+}
+
+function land() {
+  player.vy = 0;
+  player.onGround = true;
+  player.jumpsLeft = 2;
+}
+
+// 둑방이 발밑에 있는 O 발판 (없으면 null)
+function platformUnderPlayer() {
+  const g = game.gate;
+  if (g && PLAYER_X + 8 > g.x && PLAYER_X - 8 < g.x + PLAT_W) return g;
+  return null;
+}
+
+// ================= OX 퀴즈 관문 =================
+// 이번 구간 계절의 문제 가운데 2개를 무작위로 고른다
+function pickSectionQuiz() {
+  const pool = [];
+  QUIZ.forEach((q, i) => { if (q.season === season().name) pool.push(i); });
+  for (let i = pool.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [pool[i], pool[j]] = [pool[j], pool[i]];
+  }
+  game.sectionQuiz = pool.slice(0, GATE_TIMES.length);
+}
+
+function startQuiz() {
+  const qIndex = game.sectionQuiz[game.gateIndex];
+  game.gateIndex += 1;
+  game.quiz = { q: qIndex, num: game.gateIndex, phase: 'ask', correct: false, gotPoints: false, timer: 0 };
+  game.slowTimer = QUIZ_SLOW_TIME;
+  game.gate = { x: W + 40, top: PLAT_TOP, decided: false, choice: null };
+  if (game.difficulty === 'easy') speak(QUIZ[qIndex].question);
+}
+
+function quizBlocksSpawn() {
+  if (game.quiz || game.gate) return true;
+  // 관문 3초 전부터 비워 둔다
+  return game.gateIndex < game.sectionQuiz.length &&
+    game.sectionTime > GATE_TIMES[game.gateIndex] - 3;
+}
+
+function updateQuiz(dt) {
+  const g = game.gate;
+  if (g && !g.decided && g.x + DOOR_OFFSET <= PLAYER_X) decideGate();
+  if (g && g.x + PLAT_W < -60) game.gate = null;
+
+  const qz = game.quiz;
+  if (qz && qz.phase === 'result') {
+    qz.timer -= dt;
+    if (qz.timer <= 0) {
+      game.quiz = null;
+      game.nextSpawnAt = game.distance + 300;
+    }
+  }
+}
+
+// 문에 닿는 순간: 발판 위(또는 그보다 높이)면 O, 아니면 X
+function decideGate() {
+  const g = game.gate;
+  const qz = game.quiz;
+  g.decided = true;
+  g.choice = player.y <= g.top + 4 ? 'O' : 'X';
+  if (!qz) return;
+  const q = QUIZ[qz.q];
+  qz.phase = 'result';
+  qz.timer = QUIZ_RESULT_TIME;
+  qz.correct = g.choice === q.answer;
+  if (qz.correct) {
+    // 다시 일어나 같은 문제를 또 맞혀도 점수·기록은 한 번만
+    qz.gotPoints = !game.quizCorrect.has(qz.q);
+    if (qz.gotPoints) {
+      game.quizCorrect.add(qz.q);
+      game.score += QUIZ_SCORE;
+    }
+    burstPetals(PLAYER_X, player.y - 60);
+  }
+}
+
+// 꽃가루 효과
+function burstPetals(x, y, count = 40) {
+  const colors = ['#f06bb0', '#ffd34d', '#e0362f', '#ffffff', '#f59ac8'];
+  for (let i = 0; i < count; i++) {
+    const a = rand(-Math.PI, 0);
+    const sp = rand(150, 420);
+    petals.push({
+      x, y, vx: Math.cos(a) * sp, vy: Math.sin(a) * sp,
+      rot: rand(0, 6), vr: rand(-8, 8), life: rand(0.9, 1.5), color: pick(colors),
+    });
+  }
+}
+
+function updatePetals(dt) {
+  for (const p of petals) {
+    p.vy += 500 * dt;
+    p.x += p.vx * dt;
+    p.y += p.vy * dt;
+    p.rot += p.vr * dt;
+    p.life -= dt;
+  }
+  petals = petals.filter((p) => p.life > 0);
+}
+
+// 쉬움 모드: 문제 읽어 주기 (음성이 없는 기기에서는 조용히 넘어간다)
+function speak(text) {
+  try {
+    if (!('speechSynthesis' in window) || typeof SpeechSynthesisUtterance === 'undefined') return;
+    const voices = window.speechSynthesis.getVoices();
+    const ko = voices.find((v) => /^ko/i.test(v.lang));
+    if (voices.length > 0 && !ko) return;   // 한국어 음성이 없음
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'ko-KR';
+    u.rate = 0.95;
+    if (ko) u.voice = ko;
+    window.speechSynthesis.cancel();
+    window.speechSynthesis.speak(u);
+  } catch (e) {
+    // 음성을 쓸 수 없는 기기
+  }
+}
+
+function stopSpeech() {
+  try {
+    if ('speechSynthesis' in window) window.speechSynthesis.cancel();
+  } catch (e) {
+    // 무시
+  }
+}
+
+// 음성 목록을 미리 불러 둔다 (일부 브라우저는 처음에 빈 목록을 준다)
+try {
+  if ('speechSynthesis' in window) window.speechSynthesis.getVoices();
+} catch (e) {
+  // 무시
+}
+
+// ================= 장애물·아이템 나오기 =================
+function spawnNext() {
+  const s = season();
+  const x = W + 60;
+  let gap = rand(SPAWN_GAP_MIN, SPAWN_GAP_MAX) * DIFFICULTY[game.difficulty].gapRate * s.gapRate;
+
+  if (Math.random() < s.obstacleChance) {
+    const type = pickWeighted(s.obstacles);
+    if (type === 'rock') {
+      const w = rand(38, 54) * s.rockScale;
+      const h = rand(26, 38) * s.rockScale;
+      obstacles.push({ type, x, w, h });
+      // 가끔 돌멩이 위 공중에 아이템을 놓아, 뛰어넘으면서 먹게 한다
+      if (Math.random() < 0.35) addItem(x + w / 2, GROUND_Y - 150);
+    } else if (type === 'puddle') {
+      obstacles.push({ type, x, w: rand(70, 100) });
+    } else if (type === 'hole') {
+      obstacles.push({ type, x, w: rand(60, 76), seed: Math.random() * 100, filled: false, checked: false });
+    } else if (type === 'catfish') {
+      fishes.push({ x: rand(620, 780), t: 0, spat: false });
+      gap += 600;  // 물방울을 피할 틈을 준다
+    }
+  } else {
+    const r = Math.random();
+    let y = GROUND_Y - 24;                 // 땅 위
+    if (r < 0.3) y = GROUND_Y - 150;       // 공중 (점프 한 번)
+    else if (r < 0.5) y = GROUND_Y - 280;  // 높은 공중 (2단 점프)
+    addItem(x, y);
+  }
+  game.nextSpawnAt = game.distance + gap;
+}
+
+function addItem(x, y) {
+  const s = season();
+  const melonChance = game.hearts < MAX_HEARTS ? 0.22 : 0.06;  // 하트가 모자라면 수박이 더 자주
+  let bagChance = 0;
+  if (s.sandbags) bagChance = game.sandbags < MAX_SANDBAGS ? 0.25 : 0.05;
+
+  const r = Math.random();
+  let type = 'flower';
+  if (r < melonChance) type = 'melon';
+  else if (r < melonChance + bagChance) type = 'sandbag';
+  const kind = type === 'flower' ? pick(s.flowers) : null;
+  items.push({ x, y, type, kind, t: Math.random() * 6, taken: false });
+}
+
+// ================= 메기 메롱이 =================
+function fishPos(f) {
+  const waterY = season().look.riverTop + 38;
+  const jt = f.t - FISH_WARN;
+  if (jt < 0) return { x: f.x, y: waterY + 30, waterY, k: 0 };
+  const k = jt / FISH_JUMP;
+  return { x: f.x - k * 30, y: waterY + 20 - 110 * Math.sin(Math.PI * k), waterY, k };
+}
+
+function updateFishes(dt, speed) {
+  for (const f of fishes) {
+    f.t += dt;
+    f.x -= speed * LAYER_SPEED.river * dt;  // 강과 함께 천천히 흘러간다
+    if (!f.spat && f.t >= FISH_WARN + FISH_SPIT_AT) {
+      f.spat = true;
+      spitBlob(f);
+    }
+  }
+  fishes = fishes.filter((f) => f.t < FISH_WARN + FISH_JUMP);
+}
+
+// 물방울이 포물선을 그리며 둑방이 자리로 날아온다
+function spitBlob(f) {
+  const p = fishPos(f);
+  const sx = p.x - 30;
+  const sy = p.y + 2;
+  const tx = PLAYER_X;
+  const ty = GROUND_Y - 40;
+  const T = BLOB_TIME;
+  blobs.push({
+    sx, sy, x: sx, y: sy, t: 0, gone: false,
+    vx: (tx - sx) / T,
+    vy: (ty - sy - 0.5 * BLOB_GRAVITY * T * T) / T,
+  });
+}
+
+function updateBlobs(dt) {
+  for (const b of blobs) {
+    b.t += dt;
+    b.x = b.sx + b.vx * b.t;
+    b.y = b.sy + b.vy * b.t + 0.5 * BLOB_GRAVITY * b.t * b.t;
+  }
+}
+
+// ================= 부딪힘·먹기 =================
+function playerBox() {
+  return { x1: PLAYER_X - 12, x2: PLAYER_X + 14, y1: player.y - 92, y2: player.y - 4 };
+}
+
+function overlap(a, b) {
+  return a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+}
+
+function obstacleBox(o) {
+  const base = GROUND_Y + 6;
+  if (o.type === 'rock') return { x1: o.x + 6, x2: o.x + o.w - 6, y1: base - o.h + 6, y2: base };
+  if (o.type === 'hole' && o.filled) return null;
+  // 물웅덩이·둑 구멍: 땅에 붙어 있을 때만 걸린다 (점프로 피함)
+  return { x1: o.x + 10, x2: o.x + o.w - 10, y1: GROUND_Y - 8, y2: GROUND_Y + 10 };
+}
+
+// 흙자루가 있으면 둑 구멍을 지나갈 때 자동으로 메운다
+function fillHoles() {
+  for (const o of obstacles) {
+    if (o.type !== 'hole' || o.checked) continue;
+    if (o.x < PLAYER_X + 14) {
+      o.checked = true;
+      if (game.sandbags > 0) {
+        game.sandbags -= 1;
+        o.filled = true;
+        game.score += HOLE_SCORE;
+        game.holesFilled += 1;
+        addPopup(o.x + o.w / 2, GROUND_Y - 70, '+' + HOLE_SCORE + ' 둑을 메웠어요!', '#8a5a2a');
+      }
+    }
+  }
+}
+
+function checkHits() {
+  const pb = playerBox();
+  if (game.hurtTimer <= 0) {
+    for (const o of obstacles) {
+      const ob = obstacleBox(o);
+      if (ob && overlap(pb, ob)) {
+        hurt();
+        break;
+      }
+    }
+  }
+  if (game.hurtTimer <= 0) {
+    for (const b of blobs) {
+      if (overlap(pb, { x1: b.x - 10, x2: b.x + 10, y1: b.y - 10, y2: b.y + 10 })) {
+        b.gone = true;
+        hurt();
+        break;
+      }
+    }
+  }
+  for (const it of items) {
+    if (it.taken) continue;
+    const ib = { x1: it.x - 18, x2: it.x + 18, y1: it.y - 18, y2: it.y + 18 };
+    if (overlap(pb, ib)) collect(it);
+  }
+}
+
+function hurt() {
+  game.hearts -= 1;
+  game.hurtTimer = HURT_TIME;
+  if (game.hearts <= 0) {
+    game.hearts = 0;
+    setScene('fallen');
+  }
+}
+
+function collect(it) {
+  it.taken = true;
+  if (it.type === 'flower') {
+    game.score += FLOWER_SCORE;
+    game.flowerCounts[it.kind] += 1;
+    addPopup(it.x, it.y, '+' + FLOWER_SCORE, '#e0362f');
+  } else if (it.type === 'melon') {
+    if (game.hearts < MAX_HEARTS) {
+      game.hearts += 1;
+      addPopup(it.x, it.y, '♥ +1', '#e8414a');
+    } else {
+      addPopup(it.x, it.y, '하트 가득!', '#e8414a');
+    }
+  } else if (it.type === 'sandbag') {
+    if (game.sandbags < MAX_SANDBAGS) {
+      game.sandbags += 1;
+      addPopup(it.x, it.y, '흙자루 +1', '#8a5a2a');
+    } else {
+      addPopup(it.x, it.y, '흙자루 가득!', '#8a5a2a');
+    }
+  }
+}
+
+function addPopup(x, y, text, color) {
+  popups.push({ x, y, text, color, life: 0.9 });
+}
+
+// ================= 그리기 도우미 =================
+// 같은 번호에는 항상 같은 0~1 값을 주는 함수 (꽃·돌 위치를 고정하는 데 사용)
+function hash(n) {
+  const s = Math.sin(n * 127.1 + 311.7) * 43758.5453;
+  return s - Math.floor(s);
+}
+
+function roundRect(x, y, w, h, r) {
+  ctx.beginPath();
+  ctx.moveTo(x + r, y);
+  ctx.lineTo(x + w - r, y);
+  ctx.quadraticCurveTo(x + w, y, x + w, y + r);
+  ctx.lineTo(x + w, y + h - r);
+  ctx.quadraticCurveTo(x + w, y + h, x + w - r, y + h);
+  ctx.lineTo(x + r, y + h);
+  ctx.quadraticCurveTo(x, y + h, x, y + h - r);
+  ctx.lineTo(x, y + r);
+  ctx.quadraticCurveTo(x, y, x + r, y);
+  ctx.closePath();
+}
+
+function ellipse(x, y, rx, ry) {
+  ctx.beginPath();
+  ctx.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+// 겹마다 같은 무늬를 반복해 그릴 때, 화면에 보이는 번호 범위를 돌려준다
+function visibleTiles(offset, spacing) {
+  const first = Math.floor(offset / spacing) - 1;
+  const last = Math.floor((offset + W) / spacing) + 1;
+  return { first, last };
+}
+
+function wrap(value, size) {
+  return ((value % size) + size) % size;
+}
+
+function wrapText(text, maxWidth) {
+  const words = text.split(' ');
+  const lines = [];
+  let line = '';
+  for (const w of words) {
+    const test = line ? line + ' ' + w : w;
+    if (line && ctx.measureText(test).width > maxWidth) {
+      lines.push(line);
+      line = w;
+    } else {
+      line = test;
+    }
+  }
+  if (line) lines.push(line);
+  return lines;
+}
+
+// ================= 꽃·물건 모양 =================
+function drawPoppy(x, y, r, color) {
+  ctx.fillStyle = color;
+  ellipse(x - r * 0.6, y, r * 0.8, r * 0.7);
+  ellipse(x + r * 0.6, y, r * 0.8, r * 0.7);
+  ellipse(x, y - r * 0.5, r * 0.8, r * 0.7);
+  ctx.fillStyle = '#3a2a2a';
+  ellipse(x, y - r * 0.05, r * 0.3, r * 0.3);
+}
+
+function drawCosmos(x, y, r, color) {
+  ctx.fillStyle = color;
+  for (let i = 0; i < 8; i++) {
+    const a = i * Math.PI / 4;
+    ctx.beginPath();
+    ctx.ellipse(x + Math.cos(a) * r * 0.6, y + Math.sin(a) * r * 0.6, r * 0.5, r * 0.26, a, 0, Math.PI * 2);
+    ctx.fill();
+  }
+  ctx.fillStyle = '#f2c230';
+  ellipse(x, y, r * 0.28, r * 0.28);
+}
+
+function drawLotus(x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = '#3f8f4a';
+  ellipse(0, 10, 18, 5);
+  const petals = [[-1.05, '#f8bfd2'], [1.05, '#f8bfd2'], [-0.55, '#f6a0bf'], [0.55, '#f6a0bf'], [0, '#f07aa6']];
+  for (const [a, c] of petals) {
+    ctx.save();
+    ctx.rotate(a);
+    ctx.fillStyle = c;
+    ctx.beginPath();
+    ctx.ellipse(0, -7, 5.5, 12, 0, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+  ctx.fillStyle = '#ffd34d';
+  ellipse(0, 3, 4, 2.5);
+  ctx.restore();
+}
+
+function drawMuhly(x, y, s) {
+  ctx.strokeStyle = '#a3708a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(x, y + 18 * s); ctx.lineTo(x - 7 * s, y - 8 * s);
+  ctx.moveTo(x, y + 18 * s); ctx.lineTo(x, y - 12 * s);
+  ctx.moveTo(x, y + 18 * s); ctx.lineTo(x + 7 * s, y - 8 * s);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(236, 130, 185, 0.75)';
+  for (let k = 0; k < 10; k++) {
+    ellipse(x + (hash(k) - 0.5) * 20 * s, y - 4 * s + (hash(k + 20) - 0.5) * 20 * s, 5 * s, 5 * s);
+  }
+}
+
+function drawSandbag(x, y, s) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.scale(s, s);
+  ctx.fillStyle = '#d8c08c';
+  roundRect(-15, -8, 30, 24, 9);
+  ctx.fill();
+  ctx.beginPath();
+  ctx.moveTo(-8, -8); ctx.lineTo(-11, -17); ctx.lineTo(11, -17); ctx.lineTo(8, -8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#8a6a3a';
+  ctx.fillRect(-9, -11, 18, 4);
+  ctx.strokeStyle = '#a68a55';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-10, 4); ctx.lineTo(10, 4);
+  ctx.stroke();
+  ctx.restore();
+}
+
+// ================= 배경: 하늘 =================
+function drawSky() {
+  const look = season().look;
+  const g = ctx.createLinearGradient(0, 0, 0, 300);
+  g.addColorStop(0, look.skyTop);
+  g.addColorStop(1, look.skyBottom);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, 300);
+
+  if (look.sun) {
+    ctx.globalAlpha = 0.45;
+    ctx.fillStyle = look.sun;
+    ellipse(810, 85, 54, 54);
+    ctx.globalAlpha = 1;
+    ellipse(810, 85, 34, 34);
+  } else {
+    // 여름: 비구름
+    const off = game.scroll * LAYER_SPEED.mountain * 1.5;
+    ctx.fillStyle = 'rgba(88, 96, 104, 0.55)';
+    for (let i = 0; i < 6; i++) {
+      const x = wrap(i * 210 - off, 1260) - 150;
+      const y = 50 + hash(i) * 60;
+      ellipse(x, y, 90, 26);
+      ellipse(x + 50, y - 14, 60, 24);
+      ellipse(x - 50, y + 4, 55, 18);
+    }
+  }
+}
+
+// ================= 배경 1겹: 먼 산 =================
+function ridgePath(offset, baseY, heightFn) {
+  ctx.beginPath();
+  ctx.moveTo(0, baseY);
+  for (let x = 0; x <= W + 8; x += 8) {
+    ctx.lineTo(x, baseY - heightFn(x + offset));
+  }
+  ctx.lineTo(W, baseY);
+  ctx.closePath();
+  ctx.fill();
+}
+
+function drawMountains() {
+  const look = season().look;
+  const off = game.scroll * LAYER_SPEED.mountain;
+  ctx.fillStyle = look.mountainFar;
+  ridgePath(off, 300, (x) =>
+    95 + 45 * Math.sin(x * 0.004) + 25 * Math.sin(x * 0.011 + 1) + 8 * Math.sin(x * 0.031 + 2));
+  ctx.fillStyle = look.mountainNear;
+  ridgePath(off, 300, (x) =>
+    45 + 25 * Math.sin(x * 0.006 + 3) + 12 * Math.sin(x * 0.017) + 5 * Math.sin(x * 0.05));
+}
+
+// ================= 배경 2겹: 남강 =================
+function drawRiver() {
+  const look = season().look;
+  const off = game.scroll * LAYER_SPEED.river;
+  const top = look.riverTop;
+  const bottom = look.riverBottom;
+  const g = ctx.createLinearGradient(0, top, 0, bottom);
+  g.addColorStop(0, look.riverA);
+  g.addColorStop(1, look.riverB);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, top, W, bottom - top);
+
+  // 건너편 강가 모래
+  ctx.fillStyle = '#d9cfa8';
+  ctx.fillRect(0, top - 2, W, 4);
+
+  // 물결 반짝임
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.5)';
+  const sp = 70;
+  const t = visibleTiles(off, sp);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * sp - off + hash(i) * 30;
+    const y = top + 8 + hash(i + 50) * (bottom - top - 16);
+    const len = 14 + hash(i + 99) * 26;
+    ctx.fillRect(x, y, len, 2);
+  }
+}
+
+// 봄: 아침 물안개
+function drawMist() {
+  const g = ctx.createLinearGradient(0, 220, 0, 360);
+  g.addColorStop(0, 'rgba(255, 255, 255, 0)');
+  g.addColorStop(0.5, 'rgba(255, 255, 255, 0.35)');
+  g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 220, W, 140);
+
+  const off = game.scroll * 0.2 + game.time * 12;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.3)';
+  for (let i = 0; i < 7; i++) {
+    const x = wrap(i * 200 - off, 1400) - 200;
+    const y = 285 + (i % 3) * 16;
+    ellipse(x, y, 170, 16);
+  }
+}
+
+// ================= 배경 3겹: 둑 위 길 =================
+function drawRoad() {
+  const look = season().look;
+  const off = game.scroll * LAYER_SPEED.road;
+
+  // 강 쪽 둑 비탈
+  ctx.fillStyle = look.slopeBack;
+  ctx.fillRect(0, look.riverBottom - 4, W, 402 - look.riverBottom);
+
+  // 둑 위 흙길
+  ctx.fillStyle = '#d8b77e';
+  ctx.fillRect(0, 398, W, 34);
+  ctx.fillStyle = '#e8cd98';
+  ctx.fillRect(0, 398, W, 5);
+  ctx.fillStyle = '#c29e66';
+  ctx.fillRect(0, 428, W, 4);
+
+  // 들판 쪽 둑 비탈
+  const g = ctx.createLinearGradient(0, 432, 0, 480);
+  g.addColorStop(0, look.slopeA);
+  g.addColorStop(1, look.slopeB);
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 432, W, 50);
+
+  // 길 위 자갈
+  ctx.fillStyle = '#b99563';
+  let t = visibleTiles(off, 46);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * 46 - off + hash(i + 7) * 30;
+    const y = 406 + hash(i + 13) * 20;
+    ellipse(x, y, 2 + hash(i) * 2.5, 1.5 + hash(i) * 1.2);
+  }
+
+  // 둑 가장자리 나무 말뚝
+  t = visibleTiles(off, 190);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * 190 - off;
+    ctx.fillStyle = '#8a6440';
+    ctx.fillRect(x, 376, 6, 24);
+    ctx.fillStyle = '#a57a50';
+    ctx.fillRect(x, 376, 6, 4);
+  }
+
+  // 비탈 풀 포기
+  ctx.strokeStyle = look.tuft;
+  ctx.lineWidth = 2;
+  const tuftTop = look.riverBottom + 8;
+  t = visibleTiles(off, 38);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * 38 - off + hash(i + 21) * 20;
+    const y = tuftTop + hash(i + 3) * (394 - tuftTop);
+    ctx.beginPath();
+    ctx.moveTo(x - 4, y); ctx.lineTo(x - 6, y - 7);
+    ctx.moveTo(x, y);     ctx.lineTo(x, y - 9);
+    ctx.moveTo(x + 4, y); ctx.lineTo(x + 6, y - 7);
+    ctx.stroke();
+  }
+}
+
+// ================= 배경 4겹: 둑 아래 들판 =================
+function drawField() {
+  const look = season().look;
+  const off = game.scroll * LAYER_SPEED.field;
+
+  // 들판 땅 (윗선이 살짝 물결)
+  ctx.fillStyle = look.field;
+  ctx.beginPath();
+  ctx.moveTo(0, H);
+  for (let x = 0; x <= W + 10; x += 10) {
+    const wx = x + off;
+    ctx.lineTo(x, 470 + 4 * Math.sin(wx * 0.02) + 2 * Math.sin(wx * 0.07));
+  }
+  ctx.lineTo(W, H);
+  ctx.closePath();
+  ctx.fill();
+
+  if (game.season === 0) {
+    // 봄: 빨간 꽃양귀비
+    drawPoppyRow(off, 0.8, 490, 34, 6, 100);
+    drawPoppyRow(off * 1.15, 1.25, 520, 46, 9, 300);
+  } else if (game.season === 1) {
+    drawGreenhouses(off);
+  } else {
+    drawAutumnField(off);
+  }
+}
+
+function drawPoppyRow(off, size, baseY, spacing, jitter, seed) {
+  const t = visibleTiles(off, spacing);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * spacing - off + hash(i + seed) * 20;
+    const y = baseY + (hash(i + seed + 1) - 0.5) * jitter * 2;
+    ctx.strokeStyle = '#3f7a33';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + 10 * size);
+    ctx.stroke();
+    const color = hash(i + seed + 2) > 0.15 ? '#e0362f' : '#f07aa0';
+    drawPoppy(x, y, 4.5 * size, color);
+  }
+}
+
+// 여름: 수박 비닐하우스
+function drawGreenhouses(off) {
+  const sp = 300;
+  const t = visibleTiles(off, sp);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * sp - off + 20;
+    const w = 240;
+    const top = 482;
+    ctx.fillStyle = '#3f7a3a';
+    roundRect(x, top, w, 70, 28);
+    ctx.fill();
+    // 안에 보이는 수박
+    ctx.fillStyle = '#2a5a2a';
+    for (let k = 0; k < 6; k++) {
+      ellipse(x + 26 + k * 38, 528 + hash(i * 7 + k) * 6, 11, 8);
+    }
+    // 비닐 덮개
+    ctx.fillStyle = 'rgba(235, 242, 245, 0.62)';
+    roundRect(x, top, w, 70, 28);
+    ctx.fill();
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.9)';
+    ctx.lineWidth = 2;
+    ctx.stroke();
+    // 뼈대
+    ctx.strokeStyle = 'rgba(160, 170, 175, 0.8)';
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    for (let k = 1; k < 10; k++) {
+      ctx.moveTo(x + k * 24, top + 2);
+      ctx.lineTo(x + k * 24, H);
+    }
+    ctx.stroke();
+  }
+}
+
+// 가을: 핑크뮬리와 코스모스
+function drawAutumnField(off) {
+  // 뒷줄: 분홍 핑크뮬리 덤불
+  const t1 = visibleTiles(off, 110);
+  for (let i = t1.first; i <= t1.last; i++) {
+    const x = i * 110 - off + hash(i + 40) * 30;
+    ctx.fillStyle = 'rgba(232, 128, 182, 0.55)';
+    ellipse(x, 494, 58, 22);
+    ctx.fillStyle = 'rgba(245, 172, 210, 0.6)';
+    ellipse(x + 14, 486, 36, 15);
+  }
+  // 앞줄: 코스모스
+  const off2 = off * 1.15;
+  const colors = ['#f06bb0', '#ffffff', '#c2358a', '#f59ac8'];
+  const t2 = visibleTiles(off2, 42);
+  for (let i = t2.first; i <= t2.last; i++) {
+    const x = i * 42 - off2 + hash(i + 60) * 18;
+    const y = 516 + (hash(i + 61) - 0.5) * 16;
+    ctx.strokeStyle = '#4f7a33';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.moveTo(x, y);
+    ctx.lineTo(x, y + 20);
+    ctx.stroke();
+    drawCosmos(x, y, 10, colors[Math.floor(hash(i + 62) * colors.length)]);
+  }
+}
+
+// 여름: 비
+function drawRain() {
+  ctx.strokeStyle = 'rgba(225, 235, 245, 0.55)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  for (let i = 0; i < 110; i++) {
+    const x = wrap(hash(i) * 1100 - game.time * 180, 1100) - 70;
+    const y = wrap(hash(i + 300) * 600 + game.time * 720, 600) - 30;
+    ctx.moveTo(x, y);
+    ctx.lineTo(x - 5, y + 16);
+  }
+  ctx.stroke();
+}
+
+// ================= 주인공: 둑방이 =================
+// 각도: 0이면 아래로 곧게, +이면 앞(오른쪽)으로
+function limbPoint(x, y, angle, len) {
+  return { x: x + Math.sin(angle) * len, y: y + Math.cos(angle) * len };
+}
+
+function drawLimb(sx, sy, a1, a2, len1, len2, color1, color2, w1, w2) {
+  const mid = limbPoint(sx, sy, a1, len1);
+  const end = limbPoint(mid.x, mid.y, a2, len2);
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = color1;
+  ctx.lineWidth = w1;
+  ctx.beginPath(); ctx.moveTo(sx, sy); ctx.lineTo(mid.x, mid.y); ctx.stroke();
+  ctx.strokeStyle = color2;
+  ctx.lineWidth = w2;
+  ctx.beginPath(); ctx.moveTo(mid.x, mid.y); ctx.lineTo(end.x, end.y); ctx.stroke();
+  return end;
+}
+
+function drawLeg(thigh, bend, back) {
+  const foot = drawLimb(0, -38, thigh, thigh - bend, 18, 18,
+    back ? '#26406b' : '#2f4f82', back ? '#d9a67c' : '#f0bd92', 9, 7);
+  ctx.fillStyle = back ? '#a8322b' : '#d6453a';
+  ellipse(foot.x + 3, foot.y + 1, 6, 3.5);
+}
+
+function drawArm(angle, back) {
+  drawLimb(0, -64, angle, angle + 1.3, 13, 12,
+    back ? '#4a8cc0' : '#5aa5dc', back ? '#d9a67c' : '#f0bd92', 7, 6);
+}
+
+function drawPlayer() {
+  const x = PLAYER_X;
+  const y = player.y;
+
+  // 그림자 (발판 위에 있으면 발판에)
+  const plat = platformUnderPlayer();
+  const floor = plat && y <= plat.top + 1 ? plat.top : GROUND_Y;
+  const height = floor - y;
+  const s = Math.max(0.35, 1 - height / 260);
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.22)';
+  ellipse(x, floor + 2, 22 * s, 5 * s);
+
+  // 부딪힌 뒤에는 깜빡인다
+  if (game.hurtTimer > 0 && Math.floor(game.hurtTimer * 10) % 2 === 0) return;
+
+  const p = player.runPhase;
+  const onG = player.onGround;
+  const bob = onG ? -Math.abs(Math.sin(p)) * 4 : 0;
+
+  ctx.save();
+  ctx.translate(x, y + bob);
+  ctx.rotate(onG ? 0.08 : 0.02);
+
+  // 다리·팔 자세
+  let legA, bendA, legB, bendB, armA, armB;
+  if (onG) {
+    legA = Math.sin(p) * 0.75;
+    legB = Math.sin(p + Math.PI) * 0.75;
+    bendA = 0.25 + 0.75 * Math.max(0, -Math.cos(p));
+    bendB = 0.25 + 0.75 * Math.max(0, -Math.cos(p + Math.PI));
+    armA = -Math.sin(p) * 0.9;
+    armB = -Math.sin(p + Math.PI) * 0.9;
+  } else {
+    // 공중 자세: 앞다리는 굽혀 올리고, 팔은 위로
+    legA = 0.9;  bendA = 1.4;
+    legB = -0.35; bendB = 0.6;
+    armA = 2.5;  armB = -2.2;
+  }
+
+  // 뒤쪽 팔다리 (조금 어둡게)
+  drawLeg(legB, bendB, true);
+  drawArm(armB, true);
+
+  // 반바지
+  ctx.fillStyle = '#2f4f82';
+  roundRect(-11, -46, 22, 12, 3);
+  ctx.fill();
+
+  // 윗옷
+  ctx.fillStyle = '#5aa5dc';
+  roundRect(-12, -70, 24, 28, 6);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  ctx.fillRect(-12, -58, 24, 4);
+
+  // 앞다리
+  drawLeg(legA, bendA, false);
+
+  // 머리
+  ctx.fillStyle = '#3b2a20';
+  ellipse(-4, -80, 12, 11);   // 뒷머리
+  ctx.fillStyle = '#f0bd92';
+  ellipse(2, -81, 12.5, 13);
+  ctx.fillStyle = '#2a1d16';
+  ellipse(8, -83, 1.8, 2.3);  // 눈
+  ctx.fillStyle = 'rgba(240, 110, 110, 0.5)';
+  ellipse(7, -76, 3.2, 2);    // 볼
+  ctx.strokeStyle = '#8a3a2a';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.arc(10, -76, 3, 0.2, 1.6);  // 입
+  ctx.stroke();
+
+  // 밀짚모자
+  ctx.fillStyle = '#e6c35c';
+  ellipse(2, -91, 23, 5.5);       // 챙
+  ctx.beginPath();
+  ctx.ellipse(1, -92, 13, 11, 0, Math.PI, 0);  // 모자 윗부분
+  ctx.fill();
+  ctx.fillStyle = '#d9443a';
+  ctx.fillRect(-12, -96, 26, 4);  // 빨간 띠
+  ctx.strokeStyle = '#c9a443';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.ellipse(2, -91, 23, 5.5, 0, 0, Math.PI);
+  ctx.stroke();
+
+  // 앞팔
+  drawArm(armA, false);
+
+  ctx.restore();
+}
+
+// ================= 장애물 그리기 =================
+function drawObstacle(o) {
+  if (o.type === 'rock') drawRock(o);
+  else if (o.type === 'puddle') drawPuddle(o);
+  else if (o.type === 'hole') drawHole(o);
+}
+
+function drawRock(r) {
+  const base = GROUND_Y + 6;
+  const x = r.x, w = r.w, h = r.h;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.2)';
+  ellipse(x + w / 2, base, w * 0.55, 4);
+
+  ctx.fillStyle = '#8d8a84';
+  ctx.beginPath();
+  ctx.moveTo(x, base);
+  ctx.quadraticCurveTo(x - 2, base - h * 0.7, x + w * 0.3, base - h);
+  ctx.quadraticCurveTo(x + w * 0.65, base - h * 1.08, x + w * 0.85, base - h * 0.7);
+  ctx.quadraticCurveTo(x + w + 2, base - h * 0.35, x + w, base);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#5f5c57';
+  ctx.lineWidth = 2;
+  ctx.stroke();
+
+  ctx.fillStyle = '#b0ada5';
+  ctx.beginPath();
+  ctx.ellipse(x + w * 0.38, base - h * 0.68, w * 0.18, h * 0.14, -0.3, 0, Math.PI * 2);
+  ctx.fill();
+}
+
+function drawPuddle(o) {
+  const cx = o.x + o.w / 2;
+  const cy = GROUND_Y + 6;
+  ctx.fillStyle = '#4b7896';
+  ellipse(cx, cy, o.w / 2, 10);
+  ctx.fillStyle = '#7fb0cc';
+  ellipse(cx - o.w * 0.12, cy - 3, o.w * 0.28, 3);
+  // 빗방울 물결
+  const r = wrap(game.time * 1.4 + o.x * 0.01, 1);
+  ctx.strokeStyle = `rgba(255, 255, 255, ${0.6 * (1 - r)})`;
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.ellipse(cx + o.w * 0.15, cy + 1, 5 + r * 12, 2 + r * 3, 0, 0, Math.PI * 2);
+  ctx.stroke();
+}
+
+function drawHole(o) {
+  const cx = o.x + o.w / 2;
+  const cy = GROUND_Y + 6;
+  if (o.filled) {
+    // 흙자루로 메운 자리
+    ctx.fillStyle = '#7a5a36';
+    ellipse(cx, cy, o.w / 2, 9);
+    ctx.fillStyle = '#d8c08c';
+    ctx.strokeStyle = '#a68a55';
+    ctx.lineWidth = 1.5;
+    roundRect(cx - o.w / 2 + 4, cy - 9, o.w / 2 - 6, 15, 6);
+    ctx.fill(); ctx.stroke();
+    roundRect(cx + 2, cy - 9, o.w / 2 - 6, 15, 6);
+    ctx.fill(); ctx.stroke();
+    return;
+  }
+  ctx.fillStyle = '#9a7a52';
+  ellipse(cx, cy + 1, o.w / 2 + 5, 12);     // 부서진 가장자리
+  ctx.fillStyle = '#3e2a1a';
+  ellipse(cx, cy + 2, o.w / 2, 9);
+  ctx.fillStyle = '#24170e';
+  ellipse(cx + 3, cy + 4, o.w / 2 - 8, 5);
+  ctx.fillStyle = '#b08d5f';
+  for (let k = 0; k < 4; k++) {
+    ellipse(o.x + hash(k + o.seed) * o.w, cy - 10 + hash(k + o.seed + 9) * 4, 3, 2);
+  }
+}
+
+// ================= 메롱이·물방울 그리기 =================
+function drawCatfish(x, y, angle) {
+  ctx.save();
+  ctx.translate(x, y);
+  ctx.rotate(angle);
+  // 꼬리
+  ctx.fillStyle = '#5a584c';
+  ctx.beginPath();
+  ctx.moveTo(22, 0); ctx.lineTo(42, -14); ctx.lineTo(37, 0); ctx.lineTo(42, 14);
+  ctx.closePath();
+  ctx.fill();
+  // 몸
+  ctx.fillStyle = '#6f6c5d';
+  ellipse(0, 0, 30, 17);
+  ctx.fillStyle = '#c9c2a6';
+  ctx.beginPath();
+  ctx.ellipse(-2, 6, 24, 8, 0, 0, Math.PI);
+  ctx.fill();
+  // 등지느러미
+  ctx.fillStyle = '#5a584c';
+  ctx.beginPath();
+  ctx.moveTo(-4, -15); ctx.quadraticCurveTo(6, -27, 14, -13);
+  ctx.closePath();
+  ctx.fill();
+  // 눈
+  ctx.fillStyle = '#ffffff';
+  ellipse(-15, -6, 6.5, 6.5);
+  ctx.fillStyle = '#222222';
+  ellipse(-16.5, -6, 3.4, 3.6);
+  ctx.fillStyle = '#ffffff';
+  ellipse(-17.5, -7.5, 1.2, 1.2);
+  // 볼
+  ctx.fillStyle = 'rgba(240, 120, 130, 0.5)';
+  ellipse(-9, 3, 4, 2.5);
+  // 입과 메롱 혀
+  ctx.strokeStyle = '#3a3830';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(-30, 3); ctx.quadraticCurveTo(-24, 7, -18, 5);
+  ctx.stroke();
+  ctx.fillStyle = '#f07a8a';
+  ellipse(-26, 9, 4, 5);
+  // 수염
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  ctx.moveTo(-28, 1); ctx.quadraticCurveTo(-42, -3, -48, 5);
+  ctx.moveTo(-27, 4); ctx.quadraticCurveTo(-40, 10, -44, 19);
+  ctx.stroke();
+  ctx.restore();
+}
+
+function drawFishes() {
+  for (const f of fishes) {
+    if (f.t < FISH_WARN) continue;  // 아직 물속
+    const p = fishPos(f);
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(0, 0, W, p.waterY + 2);
+    ctx.clip();
+    drawCatfish(p.x, p.y, (0.5 - p.k) * 0.8);
+    ctx.restore();
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.75)';
+    ellipse(p.x, p.waterY + 2, 28, 4);   // 물보라
+  }
+}
+
+// 메롱이가 나오기 1초 전 '!' 표시
+function drawFishWarnings() {
+  for (const f of fishes) {
+    if (f.t >= FISH_WARN) continue;
+    const p = fishPos(f);
+    const pulse = 1 + 0.12 * Math.sin(f.t * 18);
+    const cy = p.waterY - 46;
+    ctx.fillStyle = '#ffd23a';
+    ellipse(p.x, cy, 21 * pulse, 21 * pulse);
+    ctx.strokeStyle = '#7a5a00';
+    ctx.lineWidth = 3;
+    ctx.stroke();
+    ctx.fillStyle = '#3a2a00';
+    ctx.font = `bold 30px ${FONT}`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('!', p.x, cy + 1);
+  }
+}
+
+function drawBlobs() {
+  for (const b of blobs) {
+    const vy = b.vy + BLOB_GRAVITY * b.t;
+    ctx.fillStyle = 'rgba(140, 200, 235, 0.7)';
+    ellipse(b.x - b.vx * 0.08, b.y - vy * 0.08, 3.5, 3.5);
+    ellipse(b.x - b.vx * 0.04, b.y - vy * 0.04, 6, 6);
+    ctx.fillStyle = 'rgba(120, 190, 230, 0.95)';
+    ellipse(b.x, b.y, 11, 11);
+    ctx.fillStyle = '#ffffff';
+    ellipse(b.x - 3, b.y - 4, 3, 3);
+  }
+}
+
+// ================= OX 관문·퀴즈 상자·꽃가루 그리기 =================
+function drawDoorFrame(cx, y1, y2, color) {
+  ctx.fillStyle = color;
+  ctx.fillRect(cx - 36, y1, 7, y2 - y1);
+  ctx.fillRect(cx + 29, y1, 7, y2 - y1);
+  ctx.fillRect(cx - 40, y1, 80, 7);
+}
+
+function drawSign(cx, cy, text, color, chosen) {
+  if (chosen) {
+    ctx.fillStyle = 'rgba(255, 230, 90, 0.85)';
+    ellipse(cx, cy, 28, 28);
+  }
+  ctx.fillStyle = color;
+  ellipse(cx, cy, 20, 20);
+  ctx.strokeStyle = '#ffffff';
+  ctx.lineWidth = 3;
+  ctx.stroke();
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold 26px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(text, cx, cy + 1);
+}
+
+// 높은 발판 위 'O 문'과 바닥 길 'X 문'
+function drawGate(g) {
+  const x = g.x;
+  const top = g.top;
+  const under = top + PLAT_THICK;
+  const doorX = x + DOOR_OFFSET;
+
+  // 발판 기둥
+  ctx.fillStyle = '#7a5434';
+  for (const px of [x + 10, x + 150, x + PLAT_W - 18]) {
+    ctx.fillRect(px, under, 8, GROUND_Y + 6 - under);
+  }
+  // X 문 (바닥 길)
+  drawDoorFrame(doorX, under, GROUND_Y + 6, '#c0473c');
+
+  // 발판
+  ctx.fillStyle = '#b07a48';
+  roundRect(x, top, PLAT_W, PLAT_THICK, 4);
+  ctx.fill();
+  ctx.fillStyle = '#cf9a62';
+  ctx.fillRect(x + 2, top, PLAT_W - 4, 4);
+  ctx.strokeStyle = '#8a5c34';
+  ctx.lineWidth = 1.5;
+  ctx.beginPath();
+  for (let k = 40; k < PLAT_W; k += 40) {
+    ctx.moveTo(x + k, top + 4);
+    ctx.lineTo(x + k, top + PLAT_THICK);
+  }
+  ctx.stroke();
+
+  // O 문 (발판 위)
+  drawDoorFrame(doorX, top - 112, top, '#3a74c8');
+
+  drawSign(doorX, top - 124, 'O', '#3a74c8', g.choice === 'O');
+  drawSign(doorX, under + 20, 'X', '#d0453a', g.choice === 'X');
+}
+
+// 화면 위 흰 상자: 문제, 또는 정답과 해설
+function drawQuizBox() {
+  const qz = game.quiz;
+  if (!qz) return;
+  const q = QUIZ[qz.q];
+  const bx = 272, by = 10, bw = 606, pad = 12;
+  const inner = bw - 32;
+  const rows = [];
+  const add = (text, font, color, lh) => rows.push({ text, font, color, lh });
+
+  if (qz.phase === 'ask') {
+    const font = `bold 24px ${FONT}`;
+    ctx.font = font;
+    for (const line of wrapText(`Q${qz.num}. ${q.question}`, inner)) add(line, font, '#2d2a22', 31);
+    add('점프해서 발판 위로 가면 O · 그대로 달리면 X', `18px ${FONT}`, '#6b6555', 26);
+  } else {
+    let title = `아쉬워요! 정답은 ${q.answer}`;
+    if (qz.correct) title = qz.gotPoints ? `정답이에요! +${QUIZ_SCORE}` : '정답이에요!';
+    add(title, `bold 26px ${FONT}`, qz.correct ? '#2f8a3a' : '#d0453a', 34);
+    const font = `20px ${FONT}`;
+    ctx.font = font;
+    for (const line of wrapText(q.explain, inner)) add(line, font, '#3d3a30', 28);
+  }
+
+  let h = pad * 2;
+  for (const r of rows) h += r.lh;
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.15)';
+  roundRect(bx, by + 4, bw, h, 18);
+  ctx.fill();
+  ctx.fillStyle = '#ffffff';
+  roundRect(bx, by, bw, h, 18);
+  ctx.fill();
+  ctx.strokeStyle = season().look.accent;
+  ctx.lineWidth = 3;
+  ctx.stroke();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  let y = by + pad;
+  for (const r of rows) {
+    ctx.font = r.font;
+    ctx.fillStyle = r.color;
+    ctx.fillText(r.text, bx + bw / 2, y + r.lh / 2);
+    y += r.lh;
+  }
+}
+
+function drawPetals() {
+  for (const p of petals) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.save();
+    ctx.translate(p.x, p.y);
+    ctx.rotate(p.rot);
+    ctx.fillStyle = p.color;
+    ellipse(0, 0, 6, 3);
+    ctx.restore();
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ================= 경비행기 하늘길 그리기 =================
+const FARM_COLORS = ['#8cc25a', '#a5cf6b', '#c9b85a', '#7fb04f', '#d8c56a', '#9bc960', '#b5c95e'];
+
+// 하늘에서 내려다본 들판 한 줄 (아래 줄일수록 크고 빠르다)
+function drawFarmRow(off, top, bottom, spacing, seed) {
+  const t = visibleTiles(off, spacing);
+  const h = bottom - top;
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * spacing - off;
+    if (hash(i + seed) < 0.14) {
+      // 수박 비닐하우스
+      ctx.fillStyle = '#e8eef0';
+      ctx.fillRect(x + 3, top + 3, spacing - 6, h - 6);
+      ctx.strokeStyle = '#c3ccd0';
+      ctx.lineWidth = 1;
+      ctx.beginPath();
+      for (let yy = top + 8; yy < bottom - 4; yy += 7) {
+        ctx.moveTo(x + 5, yy);
+        ctx.lineTo(x + spacing - 5, yy);
+      }
+      ctx.stroke();
+    } else {
+      ctx.fillStyle = FARM_COLORS[Math.floor(hash(i + seed + 3) * FARM_COLORS.length)];
+      ctx.fillRect(x + 3, top + 3, spacing - 6, h - 6);
+    }
+    if (hash(i + seed + 7) > 0.6) {
+      ctx.fillStyle = '#4f8a3a';   // 나무
+      ellipse(x + spacing - 4, top + 6 + hash(i + seed + 8) * (h - 12), 4 + h * 0.06, 3 + h * 0.05);
+    }
+  }
+}
+
+function riverCenter(sx, off) {
+  const x = sx + off;
+  return 292 + 12 * Math.sin(x * 0.006) + 6 * Math.sin(x * 0.017 + 1);
+}
+
+function riverLine(off, dy) {
+  ctx.beginPath();
+  for (let x = -10; x <= W + 10; x += 10) {
+    const y = riverCenter(x, off) + dy;
+    if (x === -10) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+}
+
+function drawFlightWorld() {
+  // 하늘
+  const g = ctx.createLinearGradient(0, 0, 0, 235);
+  g.addColorStop(0, '#6fbef0');
+  g.addColorStop(1, '#e2f3fb');
+  ctx.fillStyle = g;
+  ctx.fillRect(0, 0, W, 235);
+
+  // 흰 구름 (장식)
+  const co = game.scroll * 0.08;
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.8)';
+  for (let i = 0; i < 5; i++) {
+    const x = wrap(i * 260 - co, 1300) - 170;
+    const y = 40 + hash(i + 70) * 120;
+    ellipse(x, y, 60, 16);
+    ellipse(x + 30, y - 8, 40, 14);
+  }
+
+  // 먼 산
+  ctx.fillStyle = '#9fb8c6';
+  ridgePath(game.scroll * 0.04, 238, (x) => 18 + 14 * Math.sin(x * 0.005) + 8 * Math.sin(x * 0.013 + 2));
+
+  // 넓은 들판
+  ctx.fillStyle = '#a9c87a';
+  ctx.fillRect(0, 232, W, H - 232);
+  drawFarmRow(game.scroll * 0.12, 236, 272, 56, 500);
+  drawFarmRow(game.scroll * 0.35, 318, 372, 110, 600);
+  drawFarmRow(game.scroll * 0.55, 372, 448, 150, 700);
+  drawFarmRow(game.scroll * 0.85, 448, H, 210, 800);
+
+  // 남강
+  const ro = game.scroll * 0.25;
+  ctx.fillStyle = '#5aa3cc';
+  ctx.beginPath();
+  for (let x = -10; x <= W + 10; x += 10) {
+    const y = riverCenter(x, ro) - 20;
+    if (x === -10) ctx.moveTo(x, y);
+    else ctx.lineTo(x, y);
+  }
+  for (let x = W + 10; x >= -10; x -= 10) ctx.lineTo(x, riverCenter(x, ro) + 16);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+  let t = visibleTiles(ro, 80);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * 80 - ro + hash(i + 90) * 30;
+    ctx.fillRect(x, riverCenter(x, ro) + (hash(i + 91) - 0.5) * 22, 18, 2);
+  }
+
+  // 강을 따라 길게 이어진 둑방
+  ctx.lineCap = 'round';
+  ctx.lineJoin = 'round';
+  ctx.strokeStyle = '#6fa94f';
+  ctx.lineWidth = 14;
+  riverLine(ro, 24);
+  ctx.stroke();
+  ctx.strokeStyle = '#e3c88e';
+  ctx.lineWidth = 5;
+  riverLine(ro, 24);
+  ctx.stroke();
+  // 둑방 가의 분홍 꽃
+  ctx.fillStyle = '#f07aa6';
+  t = visibleTiles(ro, 26);
+  for (let i = t.first; i <= t.last; i++) {
+    const x = i * 26 - ro;
+    ellipse(x, riverCenter(x, ro) + 31, 2.2, 1.6);
+  }
+}
+
+function drawPlane() {
+  const p = plane;
+  ctx.save();
+  if (p.stun > 0 && Math.floor(p.stun * 10) % 2 === 0) ctx.globalAlpha = 0.45;
+  ctx.translate(PLANE_X, p.y);
+  ctx.rotate(p.tilt);
+  ctx.scale(1.25, 1.25);
+
+  // 꼬리 날개
+  ctx.fillStyle = '#d9443a';
+  ctx.beginPath();
+  ctx.moveTo(-36, -6); ctx.lineTo(-52, -28); ctx.lineTo(-42, -28); ctx.lineTo(-24, -8);
+  ctx.closePath();
+  ctx.fill();
+  ctx.fillStyle = '#b8352d';
+  ellipse(-40, 0, 12, 3.5);
+
+  // 바퀴
+  ctx.strokeStyle = '#555555';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(8, 10); ctx.lineTo(12, 20);
+  ctx.stroke();
+  ctx.fillStyle = '#333333';
+  ellipse(12, 21, 4.5, 4.5);
+
+  // 몸통
+  ctx.fillStyle = '#f7f3e6';
+  ctx.beginPath();
+  ctx.moveTo(-48, -4);
+  ctx.quadraticCurveTo(-20, -14, 20, -13);
+  ctx.quadraticCurveTo(44, -12, 46, 0);
+  ctx.quadraticCurveTo(44, 12, 20, 12);
+  ctx.quadraticCurveTo(-20, 11, -48, 2);
+  ctx.closePath();
+  ctx.fill();
+  ctx.strokeStyle = '#c9c2ad';
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.fillStyle = '#e8564a';
+  ctx.fillRect(-40, -1, 78, 4);
+
+  // 조종석의 둑방이
+  ctx.fillStyle = '#3b2a20';
+  ellipse(2, -16, 8, 7);
+  ctx.fillStyle = '#f0bd92';
+  ellipse(6, -17, 8, 8.5);
+  ctx.fillStyle = '#2a1d16';
+  ellipse(10, -18, 1.4, 1.8);
+  ctx.fillStyle = 'rgba(240, 110, 110, 0.5)';
+  ellipse(10, -14, 2.2, 1.4);
+  ctx.fillStyle = '#e6c35c';
+  ellipse(6, -24, 14, 3.5);
+  ctx.beginPath();
+  ctx.ellipse(5.5, -25, 8, 7, 0, Math.PI, 0);
+  ctx.fill();
+  ctx.fillStyle = '#d9443a';
+  ctx.fillRect(-2, -28, 15, 2.5);
+
+  // 앞유리
+  ctx.fillStyle = 'rgba(190, 225, 250, 0.8)';
+  ctx.beginPath();
+  ctx.moveTo(16, -12); ctx.lineTo(22, -22); ctx.lineTo(27, -12);
+  ctx.closePath();
+  ctx.fill();
+
+  // 날개
+  ctx.fillStyle = '#c93f36';
+  roundRect(-14, 4, 42, 6, 3);
+  ctx.fill();
+
+  // 프로펠러
+  ctx.fillStyle = 'rgba(200, 200, 200, 0.35)';
+  ellipse(49, 0, 4, 20);
+  const blade = 20 * Math.abs(Math.sin(p.propA));
+  ctx.fillStyle = '#555555';
+  ctx.fillRect(47, -blade, 4, blade * 2);
+  ctx.fillStyle = '#e8564a';
+  ellipse(49, 0, 5, 5);
+
+  ctx.restore();
+}
+
+function drawPetalCloud(c) {
+  const y = c.y + Math.sin(c.t * 2.5) * 5;
+  ctx.fillStyle = 'rgba(255, 236, 244, 0.95)';
+  ellipse(c.x - 14, y + 4, 16, 12);
+  ellipse(c.x + 13, y + 4, 17, 12);
+  ellipse(c.x, y - 6, 18, 15);
+  // 빙글빙글 도는 꽃잎
+  for (let k = 0; k < 5; k++) {
+    const a = c.t * 1.5 + k * Math.PI * 2 / 5;
+    ctx.save();
+    ctx.translate(c.x + Math.cos(a) * 22, y + Math.sin(a) * 13);
+    ctx.rotate(a * 2);
+    ctx.fillStyle = k % 2 ? '#f06bb0' : '#f59ac8';
+    ellipse(0, 0, 6, 3);
+    ctx.restore();
+  }
+}
+
+function drawFlock(b) {
+  ctx.strokeStyle = '#3d3d44';
+  ctx.fillStyle = '#3d3d44';
+  ctx.lineWidth = 3;
+  ctx.lineCap = 'round';
+  for (let i = 0; i < b.n; i++) {
+    const o = flockOffset(i);
+    const x = b.x + o.x;
+    const y = b.y + o.y;
+    const f = 5 + 6 * Math.sin(b.t * 12 + i * 1.3);   // 날갯짓
+    ctx.beginPath();
+    ctx.moveTo(x - 12, y - f);
+    ctx.quadraticCurveTo(x - 6, y - 4, x, y);
+    ctx.quadraticCurveTo(x + 6, y - 4, x + 12, y - f);
+    ctx.stroke();
+    ellipse(x, y + 1, 3, 2.5);
+  }
+}
+
+// 하늘길 처음 몇 초 동안 조작 안내
+function drawFlightHint() {
+  if (!season().flight || game.scene !== 'playing' || game.sectionTime > 4) return;
+  ctx.globalAlpha = Math.min(1, 4 - game.sectionTime);
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.93)';
+  roundRect(W / 2 - 150, 200, 440, 64, 20);
+  ctx.fill();
+  ctx.fillStyle = '#2d5a8a';
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('화면을 누르고 있으면 올라가요!', W / 2 + 70, 232);
+  ctx.globalAlpha = 1;
+}
+
+function drawFlightScene() {
+  drawFlightWorld();
+  for (const c of clouds) drawPetalCloud(c);
+  for (const b of birds) drawFlock(b);
+  drawPlane();
+}
+
+// ================= 아이템 그리기 =================
+function drawItem(it) {
+  const x = it.x;
+  const y = it.y + Math.sin(it.t * 4) * 4;  // 둥실둥실
+
+  ctx.fillStyle = 'rgba(255, 255, 220, 0.5)';
+  ellipse(x, y, 22, 22);
+
+  if (it.type === 'flower') {
+    if (it.kind === 'poppy') {
+      ctx.strokeStyle = '#3f7a33';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x, y + 6);
+      ctx.lineTo(x, y + 20);
+      ctx.stroke();
+      ctx.fillStyle = '#e0362f';
+      for (let i = 0; i < 5; i++) {
+        const a = i * Math.PI * 2 / 5 - Math.PI / 2;
+        ellipse(x + Math.cos(a) * 8, y + Math.sin(a) * 8, 7, 7);
+      }
+      ctx.fillStyle = '#3a2a2a';
+      ellipse(x, y, 4.5, 4.5);
+    } else if (it.kind === 'lotus') {
+      drawLotus(x, y + 2, 1.1);
+    } else if (it.kind === 'cosmos') {
+      ctx.strokeStyle = '#4f7a33';
+      ctx.lineWidth = 3;
+      ctx.beginPath();
+      ctx.moveTo(x, y + 6);
+      ctx.lineTo(x, y + 20);
+      ctx.stroke();
+      drawCosmos(x, y, 15, '#f06bb0');
+    } else if (it.kind === 'pinkmuhly') {
+      drawMuhly(x, y, 1.1);
+    }
+  } else if (it.type === 'melon') {
+    // 수박 조각
+    const cy = y - 6;
+    ctx.fillStyle = '#3f8f3a';
+    ctx.beginPath(); ctx.arc(x, cy, 19, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = '#f2f5d0';
+    ctx.beginPath(); ctx.arc(x, cy, 16, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = '#e8414a';
+    ctx.beginPath(); ctx.arc(x, cy, 14, 0, Math.PI); ctx.fill();
+    ctx.fillStyle = '#2a1d16';
+    ellipse(x - 6, cy + 5, 1.6, 2.4);
+    ellipse(x, cy + 9, 1.6, 2.4);
+    ellipse(x + 6, cy + 5, 1.6, 2.4);
+  } else if (it.type === 'sandbag') {
+    drawSandbag(x, y + 2, 1);
+  }
+}
+
+function drawPopups() {
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.font = `bold 26px ${FONT}`;
+  for (const p of popups) {
+    ctx.globalAlpha = Math.min(1, p.life * 2);
+    ctx.lineWidth = 4;
+    ctx.strokeStyle = '#ffffff';
+    ctx.strokeText(p.text, p.x, p.y);
+    ctx.fillStyle = p.color;
+    ctx.fillText(p.text, p.x, p.y);
+  }
+  ctx.globalAlpha = 1;
+}
+
+// ================= 화면 위쪽: 하트·흙자루·점수·일시정지 =================
+function heartPath(cx, cy, s) {
+  ctx.beginPath();
+  ctx.moveTo(cx, cy + s * 0.9);
+  ctx.bezierCurveTo(cx - s * 1.3, cy + s * 0.1, cx - s * 0.9, cy - s * 0.9, cx, cy - s * 0.35);
+  ctx.bezierCurveTo(cx + s * 0.9, cy - s * 0.9, cx + s * 1.3, cy + s * 0.1, cx, cy + s * 0.9);
+  ctx.closePath();
+}
+
+function drawHUD() {
+  const s = season();
+
+  for (let i = 0; i < MAX_HEARTS; i++) {
+    const full = i < game.hearts;
+    heartPath(36 + i * 46, 42, 17);
+    ctx.fillStyle = full ? '#e8414a' : 'rgba(255, 255, 255, 0.55)';
+    ctx.fill();
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = full ? '#a3222b' : 'rgba(80, 80, 80, 0.5)';
+    ctx.stroke();
+  }
+
+  // 흙자루 개수 (흙자루가 나오는 구간에서만)
+  if (s.sandbags) {
+    ctx.fillStyle = 'rgba(255, 250, 235, 0.92)';
+    roundRect(160, 18, 100, 48, 24);
+    ctx.fill();
+    drawSandbag(190, 45, 0.85);
+    ctx.fillStyle = '#5b4a2e';
+    ctx.font = `bold 24px ${FONT}`;
+    ctx.textAlign = 'left';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('× ' + game.sandbags, 210, 43);
+  }
+
+  // 계절 이름과 점수
+  ctx.fillStyle = 'rgba(255, 250, 235, 0.92)';
+  roundRect(W / 2 - 120, 14, 240, 50, 25);
+  ctx.fill();
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = s.look.accent;
+  ctx.font = `bold 24px ${FONT}`;
+  ctx.fillText(s.name, W / 2 - 80, 40);
+  ctx.fillStyle = '#2f5d2a';
+  ctx.font = `bold 26px ${FONT}`;
+  ctx.fillText('점수 ' + game.score, W / 2 + 22, 40);
+
+  // 구간 진행 막대
+  const progress = Math.min(1, game.sectionTime / sectionLength());
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.6)';
+  roundRect(W / 2 - 100, 70, 200, 10, 5);
+  ctx.fill();
+  ctx.fillStyle = s.look.accent;
+  roundRect(W / 2 - 100, 70, Math.max(10, 200 * progress), 10, 5);
+  ctx.fill();
+
+  // 일시정지 버튼
+  const b = BUTTONS.pause;
+  ctx.fillStyle = 'rgba(255, 250, 235, 0.92)';
+  roundRect(b.x, b.y, b.w, b.h, 14);
+  ctx.fill();
+  ctx.fillStyle = '#5b5547';
+  if (game.paused) {
+    ctx.beginPath();
+    ctx.moveTo(b.x + 20, b.y + 14);
+    ctx.lineTo(b.x + 40, b.y + 27);
+    ctx.lineTo(b.x + 20, b.y + 40);
+    ctx.closePath();
+    ctx.fill();
+  } else {
+    ctx.fillRect(b.x + 16, b.y + 15, 8, 24);
+    ctx.fillRect(b.x + 30, b.y + 15, 8, 24);
+  }
+}
+
+// ================= 안내 화면 =================
+function drawButton(b, selected, primary) {
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.18)';
+  roundRect(b.x, b.y + 5, b.w, b.h, 16);
+  ctx.fill();
+
+  if (primary) ctx.fillStyle = '#e85d3a';
+  else ctx.fillStyle = selected ? '#f2a93b' : '#ffffff';
+  roundRect(b.x, b.y, b.w, b.h, 16);
+  ctx.fill();
+
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = primary ? '#b8401f' : (selected ? '#c97f14' : '#c8c2ae');
+  ctx.stroke();
+
+  ctx.fillStyle = primary || selected ? '#ffffff' : '#5b5547';
+  ctx.font = `bold ${primary ? 34 : 28}px ${FONT}`;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(b.text, b.x + b.w / 2, b.y + b.h / 2 + 1);
+}
+
+function drawPanel(x, y, w, h) {
+  ctx.fillStyle = 'rgba(20, 40, 30, 0.35)';
+  ctx.fillRect(0, 0, W, H);
+  ctx.fillStyle = 'rgba(255, 250, 235, 0.96)';
+  roundRect(x, y, w, h, 26);
+  ctx.fill();
+}
+
+function drawPauseScreen() {
+  drawPanel(290, 160, 380, 240);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#2f5d2a';
+  ctx.font = `bold 40px ${FONT}`;
+  ctx.fillText('잠깐 쉬는 중', W / 2, 218);
+  ctx.fillStyle = '#5b5547';
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText('P 키를 눌러도 돼요', W / 2, 262);
+  drawButton(BUTTONS.resume, false, true);
+}
+
+function drawFallenScreen() {
+  drawPanel(240, 130, 480, 290);
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#2f5d2a';
+  ctx.font = `bold 40px ${FONT}`;
+  ctx.fillText('다시 일어나 볼까요?', W / 2, 192);
+  ctx.fillStyle = '#5b5547';
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText('점수는 그대로예요.', W / 2, 246);
+  ctx.fillText('이번 구간 처음부터 다시 달려요.', W / 2, 276);
+  drawButton(BUTTONS.revive, false, true);
+}
+
+// 구간이 끝나면 보여 주는 지식 카드
+function drawCardScreen() {
+  const s = season();
+  const last = game.season === SEASONS.length - 1;
+  drawPanel(190, 60, 580, 420);
+
+  ctx.fillStyle = s.look.accent;
+  roundRect(190, 60, 580, 80, 26);
+  ctx.fill();
+  ctx.fillRect(190, 110, 580, 30);
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#ffffff';
+  ctx.font = `bold 36px ${FONT}`;
+  ctx.fillText(s.name + ' 구간 완주!', W / 2, 100);
+
+  ctx.fillStyle = s.look.accent;
+  ctx.font = `bold 22px ${FONT}`;
+  ctx.fillText('지식 카드', W / 2, 176);
+
+  ctx.fillStyle = '#3d3a30';
+  ctx.font = `26px ${FONT}`;
+  const lines = wrapText(s.card, 500);
+  lines.forEach((line, i) => ctx.fillText(line, W / 2, 222 + i * 40));
+
+  BUTTONS.next.text = last ? '처음으로' : '계속';
+  drawButton(BUTTONS.next, false, true);
+}
+
+function drawTitle() {
+  ctx.fillStyle = 'rgba(20, 40, 30, 0.25)';
+  ctx.fillRect(0, 0, W, H);
+
+  ctx.fillStyle = 'rgba(255, 250, 235, 0.93)';
+  roundRect(200, 70, 560, 410, 26);
+  ctx.fill();
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#2f5d2a';
+  ctx.font = `bold 58px ${FONT}`;
+  ctx.fillText('악양둑방길 달리기', W / 2, 150);
+
+  ctx.fillStyle = '#5b5547';
+  ctx.font = `20px ${FONT}`;
+  ctx.fillText('화면을 누르거나 스페이스: 점프', W / 2, 212);
+  ctx.fillText('공중에서 한 번 더 누르면 2단 점프!', W / 2, 242);
+
+  drawButton(BUTTONS.easy, game.difficulty === 'easy', false);
+  drawButton(BUTTONS.normal, game.difficulty === 'normal', false);
+  drawButton(BUTTONS.start, false, true);
+}
+
+// ================= 전체 그리기 =================
+function draw() {
+  if (season().flight) drawFlightScene();
+  else drawRunScene();
+
+  if (game.scene === 'title') {
+    drawTitle();
+    return;
+  }
+  drawPopups();
+  drawPetals();
+  drawHUD();
+  drawQuizBox();
+  drawFlightHint();
+  if (game.paused) drawPauseScreen();
+  if (game.scene === 'fallen') drawFallenScreen();
+  if (game.scene === 'card') drawCardScreen();
+}
+
+// 달리기 구간 장면
+function drawRunScene() {
+  drawSky();
+  drawMountains();   // 1겹: 먼 산
+  drawRiver();       // 2겹: 남강
+  if (game.season === 0) drawMist();
+  drawFishes();
+  drawRoad();        // 3겹: 둑 위 길
+  for (const o of obstacles) drawObstacle(o);
+  for (const it of items) drawItem(it);
+  if (game.gate) drawGate(game.gate);
+  drawPlayer();
+  drawBlobs();
+  drawFishWarnings();
+  drawField();       // 4겹: 둑 아래 들판
+  if (game.season === 1) drawRain();
+}
+
+// ================= 게임 반복 =================
+let lastTime = performance.now();
+function frame(now) {
+  let dt = (now - lastTime) / 1000;
+  lastTime = now;
+  if (dt > 0.05) dt = 0.05;  // 잠깐 멈췄다 돌아와도 크게 튀지 않게
+  if (!portrait.matches) update(dt);
+  draw();
+  requestAnimationFrame(frame);
+}
+requestAnimationFrame(frame);
+</script>
+</body>
+</html>
