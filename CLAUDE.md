@@ -8,6 +8,7 @@
 - `index.html` 파일 하나에 HTML, CSS, JavaScript를 모두 넣는다.
 - 외부 라이브러리, 이미지 파일, 웹 폰트는 쓰지 않는다.
 - 그림은 모두 Canvas로 직접 그린다.
+- 예외: 캐릭터 스프라이트(달리기·점프 `charater(run4).png`, 비행 `charater(fly).png`)는 줄여서 `index.html` 맨 아래 `<script>` 안에 data URL로 넣어 쓴다. 게임은 PNG 파일 없이 `index.html` 하나로 돌아가야 한다. 그림을 불러오기 전에는 Canvas로 그린 예전 그림을 쓴다.
 
 ### 화면
 - Canvas 기준 크기는 **960×540**이다.
