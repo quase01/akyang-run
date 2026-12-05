@@ -8,7 +8,9 @@
 - `index.html` 파일 하나에 HTML, CSS, JavaScript를 모두 넣는다.
 - 외부 라이브러리, 이미지 파일, 웹 폰트는 쓰지 않는다.
 - 그림은 모두 Canvas로 직접 그린다.
-- 예외: 캐릭터 스프라이트(달리기·점프 `charater(run4).png`, 비행 `charater(fly).png`)는 줄여서 `index.html` 맨 아래 `<script>` 안에 data URL로 넣어 쓴다. 게임은 PNG 파일 없이 `index.html` 하나로 돌아가야 한다. 그림을 불러오기 전에는 Canvas로 그린 예전 그림을 쓴다.
+- 예외: 캐릭터 스프라이트(달리기·점프 `charater(run4).png`, 비행 `charater(fly).png`), 엔딩 악양루 그림(`akyangru.png`), 메기 메롱이 그림(`megi.png`), 봄·여름·가을 배경 그림(`spring1.png`~`spring4.png`, `summer1.png`~`summer4.png`, `fall1.png`~`fall4.png`), 데크 계단 그림(`deku1.png`~`deku4.png`), 하늘길 배경 그림(`sky1.png`~`sky3.png`), 엔딩 배경 그림(`ending1.png`~`ending2.png`)은 줄여서 `index.html` 맨 아래 `<script>` 안에 data URL로 넣어 쓴다. 게임은 PNG 파일 없이 `index.html` 하나로 돌아가야 한다. 그림을 불러오기 전에는 Canvas로 그린 예전 그림을 쓴다.
+- 예외: 게임 글꼴은 배민 한나체 11년(`BMHANNA_11yrs_ttf.ttf`)을 WOFF로 줄여 `index.html` 맨 아래 `<script>` 안에 data URL로 넣어 쓴다. 인터넷에서 글꼴을 불러오지 않는다. 글꼴을 불러오기 전에는 기기 기본 글꼴로 보인다.
+- 예외: 엔딩 영상(`ending.mp4`)은 960×540으로 줄여 `index.html` 맨 아래 `<script>` 안에 data URL로 넣고, 악양루 도착 장면 다음·결과 화면 전에 Canvas에 그려 한 번 튼다. 영상을 틀 수 없으면 바로 결과 화면으로 넘어간다.
 
 ### 화면
 - Canvas 기준 크기는 **960×540**이다.
@@ -19,7 +21,8 @@
 
 ### 입력
 - `pointerdown`: 터치·마우스
-- `keydown`: 스페이스, 위 화살표(ArrowUp), P(일시정지)
+- `keydown`: 스페이스, 위 화살표(ArrowUp), P(일시정지), 데크 계단 구간에서만 왼쪽·오른쪽 화살표(ArrowLeft, ArrowRight)
+- 데크 계단 구간의 터치·마우스는 화면 왼쪽 절반 / 오른쪽 절반으로 나눠 받는다.
 
 ### 퀴즈
 - 퀴즈 문제는 `<script>` 맨 위의 `QUIZ` 배열에 모아 둔다.
